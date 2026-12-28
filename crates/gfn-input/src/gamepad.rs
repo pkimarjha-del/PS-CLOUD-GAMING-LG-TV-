@@ -26,7 +26,10 @@ impl Gamepads {
             return None;
         }
         let slot = self.slots.iter().position(|s| s.instance_id.is_none())?;
-        self.slots[slot] = State { instance_id: Some(instance_id), ..State::default() };
+        self.slots[slot] = State {
+            instance_id: Some(instance_id),
+            ..State::default()
+        };
         Some(self.report(slot))
     }
 
@@ -69,17 +72,25 @@ impl Gamepads {
     /// Every connected controller back to rest, as the reports that tell the server so.
     pub fn neutral(&mut self) -> Vec<CapturedInput> {
         for state in self.slots.iter_mut().filter(|s| s.instance_id.is_some()) {
-            *state = State { instance_id: state.instance_id, ..State::default() };
+            *state = State {
+                instance_id: state.instance_id,
+                ..State::default()
+            };
         }
         self.keepalive()
     }
 
     pub fn keepalive(&self) -> Vec<CapturedInput> {
-        (0..SLOTS).filter(|&slot| self.slots[slot].instance_id.is_some()).map(|slot| self.report(slot)).collect()
+        (0..SLOTS)
+            .filter(|&slot| self.slots[slot].instance_id.is_some())
+            .map(|slot| self.report(slot))
+            .collect()
     }
 
     fn slot(&self, instance_id: i32) -> Option<usize> {
-        self.slots.iter().position(|s| s.instance_id == Some(instance_id))
+        self.slots
+            .iter()
+            .position(|s| s.instance_id == Some(instance_id))
     }
 
     /// Bit n marks slot n connected; bit n+8 is set alongside it, as the official client sends.
@@ -135,7 +146,10 @@ fn radial_deadzone(x: i16, y: i16) -> (i16, i16) {
         return (0, 0);
     }
     let factor = ((magnitude - DEADZONE) / (1.0 - DEADZONE)).clamp(0.0, 1.0) / magnitude;
-    ((nx * factor * 32767.0).round() as i16, (ny * factor * 32767.0).round() as i16)
+    (
+        (nx * factor * 32767.0).round() as i16,
+        (ny * factor * 32767.0).round() as i16,
+    )
 }
 
 fn trigger(value: i16) -> u8 {
@@ -159,14 +173,41 @@ mod tests {
     fn slots_bitmap_and_inverted_y() {
         let mut pads = Gamepads::default();
         pads.connect(10);
-        let Some(CapturedInput::Gamepad { controller_id, bitmap, .. }) = pads.connect(11) else { panic!() };
+        let Some(CapturedInput::Gamepad {
+            controller_id,
+            bitmap,
+            ..
+        }) = pads.connect(11)
+        else {
+            panic!()
+        };
         assert_eq!((controller_id, bitmap), (1, 0x0303));
-        let Some(CapturedInput::Gamepad { left_stick_y, buttons, .. }) = pads.axis(10, 1, i16::MAX) else { panic!() };
+        let Some(CapturedInput::Gamepad {
+            left_stick_y,
+            buttons,
+            ..
+        }) = pads.axis(10, 1, i16::MAX)
+        else {
+            panic!()
+        };
         assert_eq!((left_stick_y, buttons), (-i16::MAX, 0));
-        let Some(CapturedInput::Gamepad { buttons, .. }) = pads.button(10, 0, true) else { panic!() };
+        let Some(CapturedInput::Gamepad { buttons, .. }) = pads.button(10, 0, true) else {
+            panic!()
+        };
         assert_eq!(buttons, 0x1000);
-        assert_eq!(pads.button(10, BUTTON_GUIDE, true), Some(CapturedInput::Guide));
-        let Some(CapturedInput::Gamepad { controller_id, bitmap, buttons, .. }) = pads.disconnect(10) else { panic!() };
+        assert_eq!(
+            pads.button(10, BUTTON_GUIDE, true),
+            Some(CapturedInput::Guide)
+        );
+        let Some(CapturedInput::Gamepad {
+            controller_id,
+            bitmap,
+            buttons,
+            ..
+        }) = pads.disconnect(10)
+        else {
+            panic!()
+        };
         assert_eq!((controller_id, bitmap, buttons), (0, 0x0202, 0));
         assert_eq!(pads.keepalive().len(), 1);
         assert_eq!(pads.button(99, 0, true), None);

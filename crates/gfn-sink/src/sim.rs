@@ -48,13 +48,19 @@ pub struct FrameSlot {
 
 impl FrameSlot {
     pub fn take(&self) -> Option<OwnedYuv> {
-        self.latest.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take()
+        self.latest
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take()
     }
 
     /// Waits up to `timeout` for a picture, so the presenter wakes the moment one is decoded
     /// instead of polling (polling skips frames whenever two land inside one interval).
     pub fn wait_take(&self, timeout: Duration) -> Option<OwnedYuv> {
-        let latest = self.latest.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let latest = self
+            .latest
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let (mut latest, _) = self
             .ready
             .wait_timeout_while(latest, timeout, |latest| latest.is_none())
@@ -67,7 +73,11 @@ impl FrameSlot {
     }
 
     pub(crate) fn publish(&self, frame: OwnedYuv) {
-        let previous = self.latest.lock().unwrap_or_else(std::sync::PoisonError::into_inner).replace(frame);
+        let previous = self
+            .latest
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .replace(frame);
         if previous.is_some() {
             self.replaced.fetch_add(1, Ordering::Relaxed);
         }
@@ -83,7 +93,11 @@ struct SimDecoder {
 
 impl VideoDecoder for SimDecoder {
     fn decode(&mut self, frame: &EncodedFrame) -> Result<Decoded, String> {
-        let Some(yuv) = self.decoder.decode(&frame.data).map_err(|e| e.to_string())? else {
+        let Some(yuv) = self
+            .decoder
+            .decode(&frame.data)
+            .map_err(|e| e.to_string())?
+        else {
             return Ok(Decoded::Accepted);
         };
         let (width, height) = yuv.dimensions();
@@ -110,10 +124,20 @@ impl VideoDecoder for SimDecoder {
 pub fn decoder_factory(slot: Arc<FrameSlot>) -> Arc<DecoderFactory> {
     Arc::new(move |config: &MediaStreamConfig| {
         if config.codec != MediaVideoCodec::H264 {
-            return Err(format!("the simulator decodes H.264 only, not {}", config.codec.label()));
+            return Err(format!(
+                "the simulator decodes H.264 only, not {}",
+                config.codec.label()
+            ));
         }
-        let decoder = Decoder::with_api_config(OpenH264API::from_source(), DecoderConfig::new().debug(false))
-            .map_err(|e| format!("OpenH264: {e}"))?;
-        Ok(Box::new(SimDecoder { decoder, slot: Arc::clone(&slot), decoded: 0 }) as Box<dyn VideoDecoder>)
+        let decoder = Decoder::with_api_config(
+            OpenH264API::from_source(),
+            DecoderConfig::new().debug(false),
+        )
+        .map_err(|e| format!("OpenH264: {e}"))?;
+        Ok(Box::new(SimDecoder {
+            decoder,
+            slot: Arc::clone(&slot),
+            decoded: 0,
+        }) as Box<dyn VideoDecoder>)
     })
 }

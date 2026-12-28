@@ -17,8 +17,8 @@ use serde_json::Value;
 use crate::account::{self, Game};
 use crate::art;
 use crate::bluetooth::{self, Command, Status};
-use crate::release::Release;
 use crate::gfx::{Align, CANVAS_H, CANVAS_W, Icon, Painter, Rect, Rgba};
+use crate::release::Release;
 use crate::session::{self, Profile, Stats, Takeover};
 use crate::settings::{self, StreamSettings};
 use crate::xbox::{self, Title};
@@ -31,14 +31,15 @@ mod update;
 use library::{Art, Library};
 use update::Notes;
 
-const BACKGROUND: Rgba = [14, 15, 18, 255];
-const PANEL: Rgba = [30, 32, 38, 255];
-const TILE: Rgba = [38, 40, 48, 255];
-const BUTTON: Rgba = [52, 55, 64, 255];
+const BACKGROUND: Rgba = [5, 8, 15, 255];
+const PANEL: Rgba = [18, 24, 36, 228];
+const TILE: Rgba = [16, 23, 35, 255];
+const BUTTON: Rgba = [32, 42, 59, 255];
 const TEXT: Rgba = [240, 241, 243, 255];
 const DIM: Rgba = [150, 155, 166, 255];
-const ACCENT: Rgba = [118, 185, 0, 255];
-const ON_ACCENT: Rgba = [12, 14, 10, 255];
+const ACCENT: Rgba = [0, 112, 209, 255];
+const XBOX_ACCENT: Rgba = [16, 124, 16, 255];
+const ON_ACCENT: Rgba = [255, 255, 255, 255];
 const WARN: Rgba = [255, 120, 100, 255];
 const SCRIM: Rgba = [0, 0, 0, 170];
 const CLEAR: Rgba = [0, 0, 0, 0];
@@ -90,7 +91,10 @@ fn is_remote_back(scancode: i32, keycode: i32) -> bool {
 
 /// Keys the on-screen keyboard sends for editing rather than as text.
 fn is_editing_key(scancode: i32) -> bool {
-    matches!(scancode, SCANCODE_BACKSPACE | SCANCODE_RETURN | SCANCODE_KP_ENTER | SCANCODE_TAB | SCANCODE_DELETE)
+    matches!(
+        scancode,
+        SCANCODE_BACKSPACE | SCANCODE_RETURN | SCANCODE_KP_ENTER | SCANCODE_TAB | SCANCODE_DELETE
+    )
 }
 
 /// LG's SDL fork shifts the key event's fields by four bytes against the standard layout
@@ -126,20 +130,44 @@ struct Menu {
 }
 
 impl Menu {
-    fn new(title: impl Into<String>, message: impl Into<String>, items: Vec<(String, Action)>, back: Action) -> Self {
-        Self { title: title.into(), message: message.into(), items, focus: 0, qr: None, texture: None, back }
+    fn new(
+        title: impl Into<String>,
+        message: impl Into<String>,
+        items: Vec<(String, Action)>,
+        back: Action,
+    ) -> Self {
+        Self {
+            title: title.into(),
+            message: message.into(),
+            items,
+            focus: 0,
+            qr: None,
+            texture: None,
+            back,
+        }
     }
-
 }
 
 enum Screen {
     Starting(String),
-    SignIn { code: String, uri: String, qr: Option<(u32, Vec<u8>)>, texture: Option<Texture> },
+    SignIn {
+        code: String,
+        uri: String,
+        qr: Option<(u32, Vec<u8>)>,
+        texture: Option<Texture>,
+    },
     Library,
     Controllers,
     Settings,
-    Launching { title: String, status: String, queue: Option<i64> },
-    Streaming { first_frame: bool, hint_until: Instant },
+    Launching {
+        title: String,
+        status: String,
+        queue: Option<i64>,
+    },
+    Streaming {
+        first_frame: bool,
+        hint_until: Instant,
+    },
     Xbox,
     Ending(String),
     Fatal,
@@ -196,6 +224,8 @@ pub struct App {
     mouse: (f32, f32),
     stick: (i8, i8),
     clock: Instant,
+    boot_splash_until: Option<Instant>,
+    last_frame: Instant,
     /// Developer aid: save the frame drawn at this time to this file, then exit.
     screenshot: Option<(Instant, PathBuf)>,
 }
@@ -214,7 +244,9 @@ impl App {
         let library = Library::new(settings_path.with_file_name("library-view.json"));
         let xbox_library = Library::new(settings_path.with_file_name("xbox-library-view.json"));
         let xbox_settings_path = settings::XboxStreamSettings::path(
-            settings_path.parent().unwrap_or_else(|| std::path::Path::new(".")),
+            settings_path
+                .parent()
+                .unwrap_or_else(|| std::path::Path::new(".")),
         );
         let xbox_stream_settings = settings::XboxStreamSettings::load(&xbox_settings_path);
         Self {
@@ -263,6 +295,8 @@ impl App {
             mouse: (-1.0, -1.0),
             stick: (0, 0),
             clock: Instant::now(),
+            boot_splash_until: None,
+            last_frame: Instant::now() - Duration::from_secs(1),
             screenshot: None,
         }
     }
@@ -274,29 +308,53 @@ impl App {
             "signin" => self.account(account::Progress::SignIn {
                 code: "KX7P-Q2MD".into(),
                 uri: "https://static-login.nvidia.com/service/gfn/pin".into(),
-                uri_complete: "https://static-login.nvidia.com/service/gfn/pin?user_code=KX7P-Q2MD".into(),
+                uri_complete: "https://static-login.nvidia.com/service/gfn/pin?user_code=KX7P-Q2MD"
+                    .into(),
             }),
             "queue" => {
-                self.screen = Screen::Launching { title: "Against the Storm".into(), status: String::new(), queue: Some(14) };
+                self.screen = Screen::Launching {
+                    title: "Against the Storm".into(),
+                    status: String::new(),
+                    queue: Some(14),
+                };
             }
             "launching" => {
-                self.screen =
-                    Screen::Launching { title: "Against the Storm".into(), status: "Requesting a cloud seat".into(), queue: None };
+                self.screen = Screen::Launching {
+                    title: "Against the Storm".into(),
+                    status: "Requesting a cloud seat".into(),
+                    queue: None,
+                };
             }
             "conflict" => {
-                self.screen = Screen::Launching { title: "Teardown".into(), status: "Requesting a cloud seat".into(), queue: None };
+                self.screen = Screen::Launching {
+                    title: "Teardown".into(),
+                    status: "Requesting a cloud seat".into(),
+                    queue: None,
+                };
                 self.menu = Some(conflict_menu("Diablo® IV", "Teardown"));
             }
             "menu" => {
-                self.screen = Screen::Streaming { first_frame: true, hint_until: Instant::now() };
+                self.screen = Screen::Streaming {
+                    first_frame: true,
+                    hint_until: Instant::now(),
+                };
                 self.menu = Some(self.stream_menu());
             }
             "keyboard" => {
-                self.screen = Screen::Streaming { first_frame: true, hint_until: Instant::now() };
-                self.keyboard = Some(Keyboard { opened: Instant::now(), seen: true });
+                self.screen = Screen::Streaming {
+                    first_frame: true,
+                    hint_until: Instant::now(),
+                };
+                self.keyboard = Some(Keyboard {
+                    opened: Instant::now(),
+                    seen: true,
+                });
             }
             "stats" => {
-                self.screen = Screen::Streaming { first_frame: true, hint_until: Instant::now() };
+                self.screen = Screen::Streaming {
+                    first_frame: true,
+                    hint_until: Instant::now(),
+                };
                 self.stats_visible = true;
                 self.profile = Some(Profile {
                     resolution: "1920x1080".into(),
@@ -317,7 +375,9 @@ impl App {
                     display_lag_ms: Some(48),
                 });
             }
-            "error" => self.account(account::Progress::Failed("catalog.library.list: request timed out".into())),
+            "error" => self.account(account::Progress::Failed(
+                "catalog.library.list: request timed out".into(),
+            )),
             // The simulator's scripted Bluetooth service fills the list over the first seconds.
             "controllers" => self.open_controllers(),
             "settings" => self.screen = Screen::Settings,
@@ -453,14 +513,18 @@ impl App {
             xbox::Progress::Library(titles) => {
                 self.xbox_ui.signed_in = true;
                 self.xbox_ui.titles = titles;
-                let games = self.xbox_ui.titles.iter().map(|title| {
-                    account::Game {
+                let games = self
+                    .xbox_ui
+                    .titles
+                    .iter()
+                    .map(|title| account::Game {
                         app_id: Value::String(title.id.clone()),
                         title: title.name.clone(),
                         art: title.cover_url.clone(),
                         is_free: title.is_free,
                         genres: title.genres.clone(),
-                        search_text: format!("{} {}", title.name, title.genres.join(" ")).to_lowercase(),
+                        search_text: format!("{} {}", title.name, title.genres.join(" "))
+                            .to_lowercase(),
                         variants: vec![account::Variant {
                             id: title.id.clone(),
                             store: "XBOX".into(),
@@ -469,14 +533,15 @@ impl App {
                             ..Default::default()
                         }],
                         ..Default::default()
-                    }
-                }).collect();
+                    })
+                    .collect();
                 self.xbox_library.set_xbox(true);
                 self.xbox_library.set_games(games);
                 self.xbox_ui.status = if self.xbox_ui.titles.is_empty() {
                     "No Xbox Cloud Gaming titles are available for this account.".into()
                 } else {
-                    "Free-to-play games launch here; Microsoft Store claims are not supported.".into()
+                    "Free-to-play games launch here; Microsoft Store claims are not supported."
+                        .into()
                 };
             }
             xbox::Progress::Streaming(title) => {
@@ -484,6 +549,7 @@ impl App {
                     self.xbox.stop();
                     return;
                 }
+                self.xbox_ui.intro_until = None;
                 self.xbox_ui.launching = false;
                 self.xbox_ui.streaming = true;
                 self.xbox_ui.first_frame = false;
@@ -495,12 +561,24 @@ impl App {
                 self.xbox_ui.status.clear();
             }
             xbox::Progress::Stopped => {
+                crate::cleanup_transient_files(
+                    self.settings_path
+                        .parent()
+                        .unwrap_or_else(|| std::path::Path::new(".")),
+                    false,
+                );
                 self.xbox_ui.launching = false;
                 self.xbox_ui.streaming = false;
                 self.xbox_ui.first_frame = false;
                 self.xbox_ui.status = "Returned to the Xbox game list.".into();
             }
             xbox::Progress::Failed(error) => {
+                crate::cleanup_transient_files(
+                    self.settings_path
+                        .parent()
+                        .unwrap_or_else(|| std::path::Path::new(".")),
+                    false,
+                );
                 self.xbox_ui.launching = false;
                 self.xbox_ui.streaming = false;
                 self.xbox_ui.first_frame = false;
@@ -532,15 +610,28 @@ impl App {
     }
 
     fn load_current_region(&self) {
-        let Some(core) = self.core.clone() else { return };
+        let Some(core) = self.core.clone() else {
+            return;
+        };
         let updates = self.updates.clone();
-        let spawned = std::thread::Builder::new().name("gfn-current-region".into()).spawn(move || {
-            let result = core
-                .request("settings.get", serde_json::json!({}), Duration::from_secs(10))
-                .map(|settings| settings["settings"]["region"].as_str().unwrap_or_default().to_owned())
-                .map_err(|error| error.to_string());
-            let _ = updates.send(Update::CurrentRegion(result));
-        });
+        let spawned = std::thread::Builder::new()
+            .name("gfn-current-region".into())
+            .spawn(move || {
+                let result = core
+                    .request(
+                        "settings.get",
+                        serde_json::json!({}),
+                        Duration::from_secs(10),
+                    )
+                    .map(|settings| {
+                        settings["settings"]["region"]
+                            .as_str()
+                            .unwrap_or_default()
+                            .to_owned()
+                    })
+                    .map_err(|error| error.to_string());
+                let _ = updates.send(Update::CurrentRegion(result));
+            });
         if let Err(error) = spawned {
             eprintln!("starting saved GeForce NOW server lookup: {error}");
         }
@@ -549,36 +640,62 @@ impl App {
     pub(super) fn open_regions(&mut self) {
         self.region_page = 0;
         let Some(core) = self.core.clone() else {
-            self.menu = Some(Menu::new("Server regions", "Sign in to GeForce NOW first.", vec![("OK".into(), Action::CloseMenu)], Action::CloseMenu));
+            self.menu = Some(Menu::new(
+                "Server regions",
+                "Sign in to GeForce NOW first.",
+                vec![("OK".into(), Action::CloseMenu)],
+                Action::CloseMenu,
+            ));
             return;
         };
-        self.menu = Some(Menu::new("Server regions", "Loading available GeForce NOW regions…", vec![("Cancel".into(), Action::CloseMenu)], Action::CloseMenu));
+        self.menu = Some(Menu::new(
+            "Server regions",
+            "Loading available GeForce NOW regions…",
+            vec![("Cancel".into(), Action::CloseMenu)],
+            Action::CloseMenu,
+        ));
         let updates = self.updates.clone();
-        let spawned = std::thread::Builder::new().name("gfn-regions".into()).spawn(move || {
-            let result = core
-                .request("network.regions.list", serde_json::json!({}), Duration::from_secs(30))
-                .and_then(|response| {
-                    let regions = response["regions"]
-                        .as_array()
-                        .into_iter()
-                        .flatten()
-                        .filter(|region| region["isAvailable"].as_bool().unwrap_or(true))
-                        .filter_map(|region| {
-                            let name = region["name"].as_str()?.trim();
-                            let url = region["url"].as_str()?.trim();
-                            (!name.is_empty() && !url.is_empty()).then(|| (name.to_owned(), url.to_owned()))
-                        })
-                        .collect::<Vec<_>>();
-                    if regions.is_empty() {
-                        return Err(gfn_core_client::Error::Protocol("no available server regions returned".into()));
-                    }
-                    let settings = core.request("settings.get", serde_json::json!({}), Duration::from_secs(10))?;
-                    let current = settings["settings"]["region"].as_str().unwrap_or_default().to_owned();
-                    Ok((regions, current))
-                })
-                .map_err(|error| error.to_string());
-            let _ = updates.send(Update::Regions(result));
-        });
+        let spawned = std::thread::Builder::new()
+            .name("gfn-regions".into())
+            .spawn(move || {
+                let result = core
+                    .request(
+                        "network.regions.list",
+                        serde_json::json!({}),
+                        Duration::from_secs(30),
+                    )
+                    .and_then(|response| {
+                        let regions = response["regions"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .filter(|region| region["isAvailable"].as_bool().unwrap_or(true))
+                            .filter_map(|region| {
+                                let name = region["name"].as_str()?.trim();
+                                let url = region["url"].as_str()?.trim();
+                                (!name.is_empty() && !url.is_empty())
+                                    .then(|| (name.to_owned(), url.to_owned()))
+                            })
+                            .collect::<Vec<_>>();
+                        if regions.is_empty() {
+                            return Err(gfn_core_client::Error::Protocol(
+                                "no available server regions returned".into(),
+                            ));
+                        }
+                        let settings = core.request(
+                            "settings.get",
+                            serde_json::json!({}),
+                            Duration::from_secs(10),
+                        )?;
+                        let current = settings["settings"]["region"]
+                            .as_str()
+                            .unwrap_or_default()
+                            .to_owned();
+                        Ok((regions, current))
+                    })
+                    .map_err(|error| error.to_string());
+                let _ = updates.send(Update::Regions(result));
+            });
         if let Err(error) = spawned {
             self.menu = Some(Menu::new(
                 "Server regions",
@@ -590,11 +707,9 @@ impl App {
     }
 
     fn region_options_loaded(&mut self, result: Result<(Vec<(String, String)>, String), String>) {
-        if !self
-            .menu
-            .as_ref()
-            .is_some_and(|menu| menu.title == "Server regions" && menu.message.starts_with("Loading"))
-        {
+        if !self.menu.as_ref().is_some_and(|menu| {
+            menu.title == "Server regions" && menu.message.starts_with("Loading")
+        }) {
             return;
         }
         match result {
@@ -621,18 +736,34 @@ impl App {
         let end = (start + PAGE_SIZE).min(self.region_options.len());
         let mut items = Vec::new();
         if self.region_page == 0 {
-            items.push(("Automatic (nearest)".into(), Action::SetRegion(String::new())));
+            items.push((
+                "Automatic (nearest)".into(),
+                Action::SetRegion(String::new()),
+            ));
         } else {
-            items.push(("Previous regions".into(), Action::RegionPage(self.region_page - 1)));
+            items.push((
+                "Previous regions".into(),
+                Action::RegionPage(self.region_page - 1),
+            ));
         }
-        items.extend(self.region_options[start..end].iter().map(|(name, url)| (name.clone(), Action::SetRegion(url.clone()))));
+        items.extend(
+            self.region_options[start..end]
+                .iter()
+                .map(|(name, url)| (name.clone(), Action::SetRegion(url.clone()))),
+        );
         if end < self.region_options.len() {
-            items.push(("Next regions".into(), Action::RegionPage(self.region_page + 1)));
+            items.push((
+                "Next regions".into(),
+                Action::RegionPage(self.region_page + 1),
+            ));
         }
         items.push(("Cancel".into(), Action::CloseMenu));
         self.menu = Some(Menu::new(
             "Choose GeForce NOW server",
-            format!("Current: {}. Applies to your next game.", self.server_region_label()),
+            format!(
+                "Current: {}. Applies to your next game.",
+                self.server_region_label()
+            ),
             items,
             Action::CloseMenu,
         ));
@@ -679,7 +810,11 @@ impl App {
                 self.menu = None;
             }
             Err(error) => {
-                if self.menu.as_ref().is_some_and(|menu| menu.title == "Saving server region") {
+                if self
+                    .menu
+                    .as_ref()
+                    .is_some_and(|menu| menu.title == "Saving server region")
+                {
                     self.menu = Some(Menu::new(
                         "Could not save server region",
                         error,
@@ -731,6 +866,7 @@ impl App {
         self.xbox_ui.status = format!("Preparing {}", title.name);
         self.xbox_ui.first_frame = false;
         self.xbox_ui.launching = true;
+        self.xbox_ui.intro_until = Some(Instant::now() + Duration::from_millis(1200));
         self.xbox.launch(title, self.xbox_stream_settings.clone());
     }
 
@@ -739,12 +875,51 @@ impl App {
         if self.xbox_ui.intro_until.is_some_and(|until| now < until) {
             let t = self.clock.elapsed().as_secs_f32();
             let pulse = 0.72 + (t * 3.2).sin().abs() * 0.28;
-            let panel = Rect::new(CANVAS_W / 2.0 - 390.0, 360.0, 780.0, 320.0);
-            self.painter.halo(window, panel, 32.0, 5.0, [ACCENT[0], ACCENT[1], ACCENT[2], (255.0 * pulse) as u8]);
+            let panel = Rect::new(CANVAS_W / 2.0 - 390.0, 300.0, 780.0, 440.0);
+            self.painter.halo(
+                window,
+                panel,
+                32.0,
+                5.0,
+                [
+                    XBOX_ACCENT[0],
+                    XBOX_ACCENT[1],
+                    XBOX_ACCENT[2],
+                    (255.0 * pulse) as u8,
+                ],
+            );
             self.painter.round_rect(window, panel, 32.0, PANEL);
-            self.painter.text(window, "XBOX", CANVAS_W / 2.0, 412.0, 68.0, ACCENT, true, Align::Center);
-            self.painter.text(window, "CLOUD GAMING", CANVAS_W / 2.0, 500.0, 36.0, TEXT, true, Align::Center);
-            spinner(&mut self.painter, window, CANVAS_W / 2.0, 600.0, t);
+            let sphere = Rect::new(CANVAS_W / 2.0 - 92.0, 340.0, 184.0, 184.0);
+            self.painter.halo(
+                window,
+                sphere,
+                92.0,
+                7.0,
+                [16, 124, 16, (130.0 + 100.0 * pulse) as u8],
+            );
+            self.painter
+                .round_rect(window, sphere, 92.0, [16, 124, 16, 255]);
+            self.painter.text(
+                window,
+                "X",
+                CANVAS_W / 2.0,
+                392.0,
+                92.0,
+                TEXT,
+                true,
+                Align::Center,
+            );
+            self.painter.text(
+                window,
+                "XBOX CLOUD GAMING",
+                CANVAS_W / 2.0,
+                565.0,
+                36.0,
+                TEXT,
+                true,
+                Align::Center,
+            );
+            spinner(&mut self.painter, window, CANVAS_W / 2.0, 656.0, t);
             return;
         }
         if self.xbox_ui.streaming {
@@ -752,8 +927,22 @@ impl App {
                 self.draw_preparing_xbox(window);
                 return;
             }
-            self.painter.round_rect(window, Rect::new(40.0, 40.0, 420.0, 62.0), 16.0, [20, 22, 26, 210]);
-            self.painter.text(window, "Escape + Backspace  Exit Game?", 60.0, 55.0, 26.0, TEXT, false, Align::Left);
+            self.painter.round_rect(
+                window,
+                Rect::new(40.0, 40.0, 420.0, 62.0),
+                16.0,
+                [20, 22, 26, 210],
+            );
+            self.painter.text(
+                window,
+                "Escape + Backspace  Exit Game?",
+                60.0,
+                55.0,
+                26.0,
+                TEXT,
+                false,
+                Align::Left,
+            );
             return;
         }
         if self.xbox_ui.launching {
@@ -762,17 +951,79 @@ impl App {
         }
         if !self.xbox_ui.signed_in {
             let p = &mut self.painter;
-            p.text(window, "Xbox Cloud Gaming", MARGIN, 72.0, 52.0, TEXT, true, Align::Left);
-            p.text(window, "Sign in with your Microsoft account", MARGIN, 290.0, 40.0, TEXT, true, Align::Left);
-            p.text(window, "On another device, open:", MARGIN, 390.0, 30.0, DIM, false, Align::Left);
+            p.text(
+                window,
+                "Xbox Cloud Gaming",
+                MARGIN,
+                72.0,
+                52.0,
+                TEXT,
+                true,
+                Align::Left,
+            );
+            p.text(
+                window,
+                "Sign in with your Microsoft account",
+                MARGIN,
+                290.0,
+                40.0,
+                TEXT,
+                true,
+                Align::Left,
+            );
+            p.text(
+                window,
+                "On another device, open:",
+                MARGIN,
+                390.0,
+                30.0,
+                DIM,
+                false,
+                Align::Left,
+            );
             let uri = p.fit(&self.xbox_ui.uri, 34.0, true, CANVAS_W - 2.0 * MARGIN);
-            p.text(window, &uri, MARGIN, 444.0, 34.0, ACCENT, true, Align::Left);
+            p.text(
+                window,
+                &uri,
+                MARGIN,
+                444.0,
+                34.0,
+                XBOX_ACCENT,
+                true,
+                Align::Left,
+            );
             if !self.xbox_ui.code.is_empty() {
-                p.text(window, "Enter this code:", MARGIN, 540.0, 30.0, DIM, false, Align::Left);
+                p.text(
+                    window,
+                    "Enter this code:",
+                    MARGIN,
+                    540.0,
+                    30.0,
+                    DIM,
+                    false,
+                    Align::Left,
+                );
                 p.round_rect(window, Rect::new(MARGIN, 590.0, 420.0, 110.0), 16.0, PANEL);
-                p.text(window, &self.xbox_ui.code, MARGIN + 210.0, 605.0, 56.0, ACCENT, true, Align::Center);
+                p.text(
+                    window,
+                    &self.xbox_ui.code,
+                    MARGIN + 210.0,
+                    605.0,
+                    56.0,
+                    XBOX_ACCENT,
+                    true,
+                    Align::Center,
+                );
             }
-            footer(p, window, if TV { "OK  Sign in     Back  GeForce NOW" } else { "Enter  Sign in     Esc  GeForce NOW" });
+            footer(
+                p,
+                window,
+                if TV {
+                    "OK  Sign in     Back  GeForce NOW"
+                } else {
+                    "Enter  Sign in     Esc  GeForce NOW"
+                },
+            );
             return;
         }
         std::mem::swap(&mut self.library, &mut self.xbox_library);
@@ -781,7 +1032,16 @@ impl App {
             && self.xbox_ui.status != format!("{} games", self.xbox_ui.titles.len())
         {
             let status = self.painter.fit(&self.xbox_ui.status, 20.0, false, 800.0);
-            self.painter.text(window, &status, CANVAS_W - MARGIN, 190.0, 20.0, DIM, false, Align::Right);
+            self.painter.text(
+                window,
+                &status,
+                CANVAS_W - MARGIN,
+                190.0,
+                20.0,
+                DIM,
+                false,
+                Align::Right,
+            );
         }
         std::mem::swap(&mut self.library, &mut self.xbox_library);
     }
@@ -789,23 +1049,71 @@ impl App {
     fn draw_preparing_xbox(&mut self, window: &mut Window) {
         let t = self.clock.elapsed().as_secs_f32();
         let panel = Rect::new(CANVAS_W / 2.0 - 470.0, 340.0, 940.0, 380.0);
-        self.painter.round_rect(window, panel, 28.0, [14, 15, 18, 220]);
-        self.painter.halo(window, panel, 28.0, 3.0, ACCENT);
-        self.painter.text(window, "Preparing your game", CANVAS_W / 2.0, 402.0, 48.0, TEXT, true, Align::Center);
-        let title = self.painter.fit(&self.xbox_ui.preparing_title, 30.0, false, 800.0);
-        self.painter.text(window, &title, CANVAS_W / 2.0, 480.0, 30.0, DIM, false, Align::Center);
+        self.painter
+            .round_rect(window, panel, 28.0, [14, 15, 18, 220]);
+        self.painter.halo(window, panel, 28.0, 3.0, XBOX_ACCENT);
+        self.painter.text(
+            window,
+            "Preparing your game",
+            CANVAS_W / 2.0,
+            402.0,
+            48.0,
+            TEXT,
+            true,
+            Align::Center,
+        );
+        let title = self
+            .painter
+            .fit(&self.xbox_ui.preparing_title, 30.0, false, 800.0);
+        self.painter.text(
+            window,
+            &title,
+            CANVAS_W / 2.0,
+            480.0,
+            30.0,
+            DIM,
+            false,
+            Align::Center,
+        );
         spinner(&mut self.painter, window, CANVAS_W / 2.0, 590.0, t);
-        self.painter.text(window, "Connecting to Xbox Cloud Gaming", CANVAS_W / 2.0, 650.0, 24.0, DIM, false, Align::Center);
+        self.painter.text(
+            window,
+            "Connecting to Xbox Cloud Gaming",
+            CANVAS_W / 2.0,
+            650.0,
+            24.0,
+            DIM,
+            false,
+            Align::Center,
+        );
     }
 
     fn account(&mut self, progress: account::Progress) {
         match progress {
             account::Progress::Starting(status) => self.screen = Screen::Starting(status),
-            account::Progress::SignIn { code, uri, uri_complete } => {
-                let qr = crate::qr::pixels(if uri_complete.is_empty() { &uri } else { &uri_complete });
-                self.screen = Screen::SignIn { code, uri, qr, texture: None };
+            account::Progress::SignIn {
+                code,
+                uri,
+                uri_complete,
+            } => {
+                let qr = crate::qr::pixels(if uri_complete.is_empty() {
+                    &uri
+                } else {
+                    &uri_complete
+                });
+                self.screen = Screen::SignIn {
+                    code,
+                    uri,
+                    qr,
+                    texture: None,
+                };
             }
-            account::Progress::SignedIn { core, user, scope, sign_out } => {
+            account::Progress::SignedIn {
+                core,
+                user,
+                scope,
+                sign_out,
+            } => {
                 self.current_region.clear();
                 self.current_region_loaded = false;
                 self.core = Some(core);
@@ -823,7 +1131,12 @@ impl App {
             account::Progress::Failed(message) => {
                 if !self.quitting {
                     self.screen = Screen::Fatal;
-                    self.menu = Some(Menu::new("Something went wrong", message, vec![("Exit".into(), Action::Exit)], Action::Exit));
+                    self.menu = Some(Menu::new(
+                        "Something went wrong",
+                        message,
+                        vec![("Exit".into(), Action::Exit)],
+                        Action::Exit,
+                    ));
                 } else {
                     self.exit = true;
                 }
@@ -875,10 +1188,17 @@ impl App {
             Progress::Stats(_) => {}
             Progress::Started => {
                 self.bluetooth.send(Command::Streaming(true));
-                self.screen = Screen::Streaming { first_frame: false, hint_until: Instant::now() + HINT_FOR };
+                self.screen = Screen::Streaming {
+                    first_frame: false,
+                    hint_until: Instant::now() + HINT_FOR,
+                };
             }
             Progress::FirstFrame => {
-                if let Screen::Streaming { first_frame, hint_until } = &mut self.screen {
+                if let Screen::Streaming {
+                    first_frame,
+                    hint_until,
+                } = &mut self.screen
+                {
                     *first_frame = true;
                     *hint_until = Instant::now() + HINT_FOR;
                 }
@@ -889,6 +1209,12 @@ impl App {
                 }
             }
             Progress::Ended(error) => {
+                crate::cleanup_transient_files(
+                    self.settings_path
+                        .parent()
+                        .unwrap_or_else(|| std::path::Path::new(".")),
+                    false,
+                );
                 self.bluetooth.send(Command::Streaming(false));
                 self.session = None;
                 self.takeover = None;
@@ -903,7 +1229,12 @@ impl App {
                 }
                 self.screen = Screen::Library;
                 self.menu = error.map(|message| {
-                    Menu::new("The session ended", message, vec![("OK".into(), Action::CloseMenu)], Action::CloseMenu)
+                    Menu::new(
+                        "The session ended",
+                        message,
+                        vec![("OK".into(), Action::CloseMenu)],
+                        Action::CloseMenu,
+                    )
                 });
             }
         }
@@ -917,7 +1248,11 @@ impl App {
     }
 
     fn stream_menu(&self) -> Menu {
-        let stats = if self.stats_visible { "Hide statistics" } else { "Show statistics" };
+        let stats = if self.stats_visible {
+            "Hide statistics"
+        } else {
+            "Show statistics"
+        };
         Menu::new(
             "",
             "",
@@ -940,15 +1275,25 @@ impl App {
         if matches!(self.screen, Screen::Xbox) && self.xbox_ui.streaming {
             if self.menu.is_some() {
                 match event {
-                    InputEvent::ControllerButton { button: 0, pressed: true, .. } => {
+                    InputEvent::ControllerButton {
+                        button: 0,
+                        pressed: true,
+                        ..
+                    } => {
                         self.nav(Nav::Select);
                         return;
                     }
-                    InputEvent::ControllerButton { button: 1, pressed: true, .. } => {
+                    InputEvent::ControllerButton {
+                        button: 1,
+                        pressed: true,
+                        ..
+                    } => {
                         self.nav(Nav::Back);
                         return;
                     }
-                    InputEvent::ControllerButton { .. } | InputEvent::ControllerAxis { .. } => return,
+                    InputEvent::ControllerButton { .. } | InputEvent::ControllerAxis { .. } => {
+                        return;
+                    }
                     InputEvent::FocusLost | InputEvent::Background => {
                         self.xbox_ui.exit_chord.reset();
                         self.xbox.reset_input();
@@ -958,7 +1303,9 @@ impl App {
                 }
             }
             match event {
-                InputEvent::ControllerButton { button, pressed, .. } => {
+                InputEvent::ControllerButton {
+                    button, pressed, ..
+                } => {
                     self.xbox.button(button, pressed);
                     return;
                 }
@@ -971,7 +1318,13 @@ impl App {
                     self.xbox.reset_input();
                     return;
                 }
-                InputEvent::Key { scancode, keycode, pressed, repeat, .. } => {
+                InputEvent::Key {
+                    scancode,
+                    keycode,
+                    pressed,
+                    repeat,
+                    ..
+                } => {
                     if is_remote_back(scancode, keycode) {
                         return;
                     }
@@ -997,7 +1350,9 @@ impl App {
                         SCANCODE_DOWN => self.xbox.button(12, pressed),
                         SCANCODE_LEFT => self.xbox.button(13, pressed),
                         SCANCODE_RIGHT => self.xbox.button(14, pressed),
-                        SCANCODE_RETURN | SCANCODE_KP_ENTER | SCANCODE_SPACE => self.xbox.button(0, pressed),
+                        SCANCODE_RETURN | SCANCODE_KP_ENTER | SCANCODE_SPACE => {
+                            self.xbox.button(0, pressed)
+                        }
                         _ => {}
                     }
                     return;
@@ -1008,7 +1363,13 @@ impl App {
         if self.stream_has_input() && self.keyboard.is_some() {
             match event {
                 InputEvent::Text(text) => input.type_text(text.as_str()),
-                InputEvent::Key { scancode, keycode, pressed: true, repeat, .. } => {
+                InputEvent::Key {
+                    scancode,
+                    keycode,
+                    pressed: true,
+                    repeat,
+                    ..
+                } => {
                     if is_remote_back(scancode, keycode) || scancode == SCANCODE_ESCAPE {
                         self.close_keyboard();
                     } else if is_editing_key(scancode) {
@@ -1024,7 +1385,14 @@ impl App {
             return;
         }
         if self.stream_has_input() {
-            if let InputEvent::Key { scancode, keycode, pressed, repeat, .. } = event {
+            if let InputEvent::Key {
+                scancode,
+                keycode,
+                pressed,
+                repeat,
+                ..
+            } = event
+            {
                 if is_remote_key(scancode, keycode, KEYCODE_GREEN) {
                     if pressed && !repeat {
                         self.act(Action::OpenKeyboard);
@@ -1033,7 +1401,10 @@ impl App {
                 }
                 if is_remote_key(scancode, keycode, KEYCODE_BLUE) {
                     if !repeat {
-                        input.handle(InputEvent::MouseButton { button: 3, pressed }, window.size());
+                        input.handle(
+                            InputEvent::MouseButton { button: 3, pressed },
+                            window.size(),
+                        );
                     }
                     return;
                 }
@@ -1045,8 +1416,17 @@ impl App {
                 }
             }
             let wants_menu = match event {
-                InputEvent::Key { scancode, keycode, pressed: true, .. } if is_remote_back(scancode, keycode) => true,
-                InputEvent::Key { scancode: SCANCODE_ESCAPE, pressed: true, .. } => !TV && !input.is_captured(),
+                InputEvent::Key {
+                    scancode,
+                    keycode,
+                    pressed: true,
+                    ..
+                } if is_remote_back(scancode, keycode) => true,
+                InputEvent::Key {
+                    scancode: SCANCODE_ESCAPE,
+                    pressed: true,
+                    ..
+                } => !TV && !input.is_captured(),
                 _ => false,
             };
             if wants_menu {
@@ -1072,10 +1452,24 @@ impl App {
             std::mem::swap(&mut self.library, &mut self.xbox_library);
             return;
         }
-        if matches!(self.screen, Screen::Library | Screen::Xbox) && self.menu.is_none() && self.notes.is_none() && self.keyboard.is_none() {
+        if matches!(self.screen, Screen::Library | Screen::Xbox)
+            && self.menu.is_none()
+            && self.notes.is_none()
+            && self.keyboard.is_none()
+        {
             let play = match event {
-                InputEvent::Key { scancode, keycode, pressed: true, repeat: false, .. } => is_remote_key(scancode, keycode, KEYCODE_GREEN),
-                InputEvent::ControllerButton { button: 2, pressed: true, .. } => true,
+                InputEvent::Key {
+                    scancode,
+                    keycode,
+                    pressed: true,
+                    repeat: false,
+                    ..
+                } => is_remote_key(scancode, keycode, KEYCODE_GREEN),
+                InputEvent::ControllerButton {
+                    button: 2,
+                    pressed: true,
+                    ..
+                } => true,
                 _ => false,
             };
             if play {
@@ -1088,7 +1482,10 @@ impl App {
                 self.mouse = self.painter.to_canvas(window, x, y);
                 self.hover();
             }
-            InputEvent::MouseButton { button: 1, pressed: true } => self.click(),
+            InputEvent::MouseButton {
+                button: 1,
+                pressed: true,
+            } => self.click(),
             InputEvent::MouseWheel { y, flipped, .. } if y != 0 => {
                 let y = if flipped { -y } else { y };
                 self.nav(if y > 0 { Nav::Up } else { Nav::Down });
@@ -1104,17 +1501,29 @@ impl App {
 
     fn nav_of(&mut self, event: InputEvent) -> Option<Nav> {
         match event {
-            InputEvent::Key { scancode, keycode, pressed: true, repeat, .. } => match scancode {
+            InputEvent::Key {
+                scancode,
+                keycode,
+                pressed: true,
+                repeat,
+                ..
+            } => match scancode {
                 SCANCODE_UP => Some(Nav::Up),
                 SCANCODE_DOWN => Some(Nav::Down),
                 SCANCODE_LEFT => Some(Nav::Left),
                 SCANCODE_RIGHT => Some(Nav::Right),
-                SCANCODE_RETURN | SCANCODE_KP_ENTER | SCANCODE_SPACE if !repeat => Some(Nav::Select),
+                SCANCODE_RETURN | SCANCODE_KP_ENTER | SCANCODE_SPACE if !repeat => {
+                    Some(Nav::Select)
+                }
                 SCANCODE_ESCAPE | SCANCODE_BACKSPACE if !repeat => Some(Nav::Back),
                 _ if is_remote_back(scancode, keycode) && !repeat => Some(Nav::Back),
                 _ => None,
             },
-            InputEvent::ControllerButton { button, pressed: true, .. } => match button {
+            InputEvent::ControllerButton {
+                button,
+                pressed: true,
+                ..
+            } => match button {
                 0 => Some(Nav::Select),
                 1 => Some(Nav::Back),
                 11 => Some(Nav::Up),
@@ -1123,7 +1532,11 @@ impl App {
                 14 => Some(Nav::Right),
                 _ => None,
             },
-            InputEvent::ControllerAxis { axis: axis @ (0 | 1), value, .. } => {
+            InputEvent::ControllerAxis {
+                axis: axis @ (0 | 1),
+                value,
+                ..
+            } => {
                 let direction = if value > STICK_THRESHOLD {
                     1
                 } else if value < -STICK_THRESHOLD {
@@ -1131,7 +1544,11 @@ impl App {
                 } else {
                     0
                 };
-                let held = if axis == 0 { &mut self.stick.0 } else { &mut self.stick.1 };
+                let held = if axis == 0 {
+                    &mut self.stick.0
+                } else {
+                    &mut self.stick.1
+                };
                 if *held == direction {
                     return None;
                 }
@@ -1182,7 +1599,9 @@ impl App {
             Screen::Controllers => self.controllers_nav(nav),
             Screen::Settings => self.settings_nav(nav),
             Screen::Launching { .. } if nav == Nav::Back => self.act(Action::EndSession),
-            Screen::SignIn { .. } | Screen::Starting(_) if nav == Nav::Back => self.menu = Some(exit_menu()),
+            Screen::SignIn { .. } | Screen::Starting(_) if nav == Nav::Back => {
+                self.menu = Some(exit_menu())
+            }
             _ => {}
         }
     }
@@ -1255,15 +1674,38 @@ impl App {
             scope: self.scope.clone(),
             settings: self.stream_settings.clone(),
         };
-        println!("launching {} ({} variant {})", game.title, variant.store, variant.id);
-        self.session = Some(session::start(core, self.runtime.clone(), launch, self.updates.clone()));
-        self.screen = Screen::Launching { title: game.title.clone(), status: "Starting".into(), queue: None };
+        println!(
+            "launching {} ({} variant {})",
+            game.title, variant.store, variant.id
+        );
+        self.session = Some(session::start(
+            core,
+            self.runtime.clone(),
+            launch,
+            self.updates.clone(),
+        ));
+        self.screen = Screen::Launching {
+            title: game.title.clone(),
+            status: "Starting".into(),
+            queue: None,
+        };
     }
 
     fn menu_buttons(&self) -> Vec<Rect> {
-        let Some(menu) = &self.menu else { return Vec::new() };
+        let Some(menu) = &self.menu else {
+            return Vec::new();
+        };
         let layout = self.menu_layout(menu);
-        (0..menu.items.len()).map(|i| Rect::new(layout.x + 48.0, layout.buttons_y + i as f32 * 84.0, layout.w - 96.0, 68.0)).collect()
+        (0..menu.items.len())
+            .map(|i| {
+                Rect::new(
+                    layout.x + 48.0,
+                    layout.buttons_y + i as f32 * 84.0,
+                    layout.w - 96.0,
+                    68.0,
+                )
+            })
+            .collect()
     }
 
     fn hover(&mut self) {
@@ -1292,7 +1734,10 @@ impl App {
             }
         }
         if matches!(self.screen, Screen::Controllers) {
-            let hit = self.controller_rows().into_iter().position(|row| row.rect.contains(x, y));
+            let hit = self
+                .controller_rows()
+                .into_iter()
+                .position(|row| row.rect.contains(x, y));
             if let Some(index) = hit.filter(|&i| i != self.controllers_focus) {
                 self.controllers_focus = index;
                 self.dirty = true;
@@ -1319,7 +1764,9 @@ impl App {
             return;
         }
         if matches!(self.screen, Screen::Settings) {
-            if let Some(index) = (0..self.setting_rows().len()).find(|&i| settings_row_rect(i).contains(x, y)) {
+            if let Some(index) =
+                (0..self.setting_rows().len()).find(|&i| settings_row_rect(i).contains(x, y))
+            {
                 self.settings_focus = index;
                 let (left, right) = settings_arrow_rects(index);
                 self.settings_nav(if left.contains(x, y) {
@@ -1333,7 +1780,11 @@ impl App {
             return;
         }
         if matches!(self.screen, Screen::Controllers) {
-            if let Some(index) = self.controller_rows().into_iter().position(|row| row.rect.contains(x, y)) {
+            if let Some(index) = self
+                .controller_rows()
+                .into_iter()
+                .position(|row| row.rect.contains(x, y))
+            {
                 self.controllers_focus = index;
                 self.controllers_nav(Nav::Select);
             }
@@ -1343,7 +1794,28 @@ impl App {
 
     /// Advances animations; true while something on screen is moving.
     fn animate(&mut self) -> bool {
-        let mut moving = matches!(self.screen, Screen::Starting(_) | Screen::Launching { .. } | Screen::Ending(_));
+        let now = Instant::now();
+        if self
+            .passcode_gate
+            .as_ref()
+            .and_then(|gate| gate.unlock_until)
+            .is_some_and(|until| now >= until)
+        {
+            self.passcode_gate = None;
+            self.boot_splash_until = Some(now + Duration::from_millis(2100));
+            self.dirty = true;
+        }
+        let mut moving = matches!(
+            self.screen,
+            Screen::Starting(_) | Screen::Launching { .. } | Screen::Ending(_)
+        );
+        moving |= self
+            .boot_splash_until
+            .is_some_and(|until| Instant::now() < until);
+        moving |= self.passcode_gate.as_ref().is_some_and(|gate| {
+            gate.shake_until.is_some_and(|until| now < until)
+                || gate.unlock_until.is_some_and(|until| now < until)
+        });
         moving |= matches!(self.screen, Screen::Controllers) && self.controllers_busy();
         if matches!(self.screen, Screen::Xbox) {
             if let Some(until) = self.xbox_ui.intro_until {
@@ -1365,11 +1837,18 @@ impl App {
             let now = Instant::now();
             let expired_unseen = |until: Instant| now >= until && self.last_render < until;
             moving |= expired_unseen(hint_until);
-            moving |= self.notice.as_ref().is_some_and(|(_, until)| expired_unseen(*until));
+            moving |= self
+                .notice
+                .as_ref()
+                .is_some_and(|(_, until)| expired_unseen(*until));
         }
         if matches!(self.screen, Screen::Library) {
             moving |= self.library_moving();
         }
+        moving |= matches!(self.screen, Screen::Library | Screen::Xbox)
+            && !self.is_streaming()
+            && self.passcode_gate.is_none()
+            && self.boot_splash_until.is_none();
         moving
     }
 
@@ -1377,12 +1856,19 @@ impl App {
     /// show under the UI; `captured` whether the stream currently owns keyboard and mouse.
     pub fn render(&mut self, window: &mut Window, video: bool, captured: bool) -> bool {
         let moving = self.animate();
-        let shoot = self.screenshot.as_ref().is_some_and(|(at, _)| Instant::now() >= *at);
+        let shoot = self
+            .screenshot
+            .as_ref()
+            .is_some_and(|(at, _)| Instant::now() >= *at);
+        if moving && !self.dirty && self.last_frame.elapsed() < Duration::from_millis(16) {
+            return false;
+        }
         if !self.dirty && !moving && !shoot {
             return false;
         }
         self.dirty = false;
         self.last_render = Instant::now();
+        self.last_frame = self.last_render;
         self.painter.begin(window);
         match self.screen {
             Screen::Streaming { .. } if video => window.draw_video(),
@@ -1391,6 +1877,18 @@ impl App {
             // simulator video texture or an opaque clear over that hardware plane.
             Screen::Xbox if self.xbox_ui.streaming => window.clear(CLEAR),
             _ => window.clear(BACKGROUND),
+        }
+        self.draw_ambient(window);
+        if self
+            .boot_splash_until
+            .is_some_and(|until| Instant::now() < until)
+        {
+            self.draw_boot_splash(window);
+            if shoot {
+                self.save_screenshot(window);
+            }
+            window.present();
+            return true;
         }
         self.draw_screen(window, captured);
         if self.stats_visible && self.is_streaming() {
@@ -1406,12 +1904,16 @@ impl App {
     }
 
     fn save_screenshot(&mut self, window: &mut Window) {
-        let Some((_, path)) = self.screenshot.take() else { return };
+        let Some((_, path)) = self.screenshot.take() else {
+            return;
+        };
         match window.read_pixels() {
-            Ok((w, h, pixels)) => match image::save_buffer(&path, &pixels, w, h, image::ColorType::Rgba8) {
-                Ok(()) => println!("screenshot: {}", path.display()),
-                Err(error) => eprintln!("screenshot {}: {error}", path.display()),
-            },
+            Ok((w, h, pixels)) => {
+                match image::save_buffer(&path, &pixels, w, h, image::ColorType::Rgba8) {
+                    Ok(()) => println!("screenshot: {}", path.display()),
+                    Err(error) => eprintln!("screenshot {}: {error}", path.display()),
+                }
+            }
             Err(error) => eprintln!("screenshot: {error}"),
         }
         self.request_quit();
@@ -1429,58 +1931,183 @@ impl App {
                 let status = status.clone();
                 brand(p, window);
                 spinner(p, window, CANVAS_W / 2.0, 500.0, t);
-                p.text(window, &status, CANVAS_W / 2.0, 580.0, 34.0, DIM, false, Align::Center);
+                p.text(
+                    window,
+                    &status,
+                    CANVAS_W / 2.0,
+                    580.0,
+                    34.0,
+                    DIM,
+                    false,
+                    Align::Center,
+                );
             }
 
             Screen::Fatal => brand(p, window),
-            Screen::SignIn { code, uri, qr, texture } => {
+            Screen::SignIn {
+                code,
+                uri,
+                qr,
+                texture,
+            } => {
                 if texture.is_none() {
                     if let Some((side, pixels)) = qr.as_ref() {
                         *texture = window.texture(*side, *side, pixels).ok();
                     }
                 }
+
                 let (code, uri) = (code.clone(), uri.clone());
                 brand(p, window);
-                p.text(window, "Sign in to GeForce NOW", 240.0, 260.0, 56.0, TEXT, true, Align::Left);
-                p.text(window, "1. On your phone or computer, go to", 240.0, 380.0, 32.0, DIM, false, Align::Left);
+                p.text(
+                    window,
+                    "Sign in to GeForce NOW",
+                    240.0,
+                    260.0,
+                    56.0,
+                    TEXT,
+                    true,
+                    Align::Left,
+                );
+                p.text(
+                    window,
+                    "1. On your phone or computer, go to",
+                    240.0,
+                    380.0,
+                    32.0,
+                    DIM,
+                    false,
+                    Align::Left,
+                );
                 p.text(window, &uri, 240.0, 430.0, 40.0, TEXT, true, Align::Left);
-                p.text(window, "2. Enter this code", 240.0, 530.0, 32.0, DIM, false, Align::Left);
+                p.text(
+                    window,
+                    "2. Enter this code",
+                    240.0,
+                    530.0,
+                    32.0,
+                    DIM,
+                    false,
+                    Align::Left,
+                );
                 let box_w = p.text_width(&code, 72.0, true) + 96.0;
                 p.round_rect(window, Rect::new(240.0, 590.0, box_w, 130.0), 16.0, PANEL);
-                p.text(window, &code, 240.0 + box_w / 2.0, 610.0, 72.0, ACCENT, true, Align::Center);
-                p.text(window, "Or scan the code with your phone.", 240.0, 790.0, 28.0, DIM, false, Align::Left);
+                p.text(
+                    window,
+                    &code,
+                    240.0 + box_w / 2.0,
+                    610.0,
+                    72.0,
+                    ACCENT,
+                    true,
+                    Align::Center,
+                );
+                p.text(
+                    window,
+                    "Or scan the code with your phone.",
+                    240.0,
+                    790.0,
+                    28.0,
+                    DIM,
+                    false,
+                    Align::Left,
+                );
                 let qr_rect = Rect::new(1220.0, 260.0, 460.0, 460.0);
                 p.round_rect(window, qr_rect.inset(-16.0), 20.0, [255, 255, 255, 255]);
                 if let Some(texture) = texture.as_ref() {
                     p.image(window, texture, qr_rect, 255);
                 }
                 spinner(p, window, 1450.0, 830.0, t);
-                p.text(window, "Waiting for you to sign in", 1450.0, 880.0, 26.0, DIM, false, Align::Center);
+                p.text(
+                    window,
+                    "Waiting for you to sign in",
+                    1450.0,
+                    880.0,
+                    26.0,
+                    DIM,
+                    false,
+                    Align::Center,
+                );
             }
             Screen::Library => self.draw_library(window),
             Screen::Xbox => self.draw_xbox(window),
             Screen::Controllers => self.draw_controllers(window),
             Screen::Settings => self.draw_settings(window),
-            Screen::Launching { title, status, queue } => {
+            Screen::Launching {
+                title,
+                status,
+                queue,
+            } => {
                 let (title, status, queue) = (title.clone(), status.clone(), *queue);
                 brand(p, window);
-                p.text(window, &p.fit(&title, 60.0, true, 1500.0), CANVAS_W / 2.0, 330.0, 60.0, TEXT, true, Align::Center);
+                p.text(
+                    window,
+                    &p.fit(&title, 60.0, true, 1500.0),
+                    CANVAS_W / 2.0,
+                    330.0,
+                    60.0,
+                    TEXT,
+                    true,
+                    Align::Center,
+                );
                 spinner(p, window, CANVAS_W / 2.0, 520.0, t);
                 match queue {
                     Some(position) => {
-                        p.text(window, &format!("You're number {position} in the queue"), CANVAS_W / 2.0, 610.0, 40.0, ACCENT, true, Align::Center);
-                        p.text(window, "Your game starts automatically when a seat is free.", CANVAS_W / 2.0, 670.0, 28.0, DIM, false, Align::Center);
+                        p.text(
+                            window,
+                            &format!("You're number {position} in the queue"),
+                            CANVAS_W / 2.0,
+                            610.0,
+                            40.0,
+                            ACCENT,
+                            true,
+                            Align::Center,
+                        );
+                        p.text(
+                            window,
+                            "Your game starts automatically when a seat is free.",
+                            CANVAS_W / 2.0,
+                            670.0,
+                            28.0,
+                            DIM,
+                            false,
+                            Align::Center,
+                        );
                     }
-                    None => p.text(window, &status, CANVAS_W / 2.0, 610.0, 34.0, DIM, false, Align::Center),
+                    None => p.text(
+                        window,
+                        &status,
+                        CANVAS_W / 2.0,
+                        610.0,
+                        34.0,
+                        DIM,
+                        false,
+                        Align::Center,
+                    ),
                 }
                 footer(p, window, "Back  Cancel");
             }
-            Screen::Streaming { first_frame, hint_until } => {
+            Screen::Streaming {
+                first_frame,
+                hint_until,
+            } => {
                 let (first_frame, hint) = (*first_frame, Instant::now() < *hint_until);
                 if !first_frame {
-                    p.text(window, "Starting the stream", CANVAS_W / 2.0, 600.0, 34.0, DIM, false, Align::Center);
+                    p.text(
+                        window,
+                        "Starting the stream",
+                        CANVAS_W / 2.0,
+                        600.0,
+                        34.0,
+                        DIM,
+                        false,
+                        Align::Center,
+                    );
                 }
-                let notice = self.notice.as_ref().filter(|(_, until)| Instant::now() < *until).map(|(text, _)| text.as_str());
+                let notice = self
+                    .notice
+                    .as_ref()
+                    .filter(|(_, until)| Instant::now() < *until)
+                    .map(|(text, _)| text.as_str());
                 let keyboard = self.keyboard.is_some().then_some(if TV {
                     "Typing goes to the game  ·  Back closes the keyboard"
                 } else {
@@ -1501,14 +2128,134 @@ impl App {
                 };
                 if let Some(hint) = hint {
                     let w = p.text_width(hint, 28.0, false) + 64.0;
-                    p.round_rect(window, Rect::new((CANVAS_W - w) / 2.0, 40.0, w, 64.0), 32.0, [20, 22, 26, 210]);
-                    p.text(window, hint, CANVAS_W / 2.0, 54.0, 28.0, TEXT, false, Align::Center);
+                    p.round_rect(
+                        window,
+                        Rect::new((CANVAS_W - w) / 2.0, 40.0, w, 64.0),
+                        32.0,
+                        [20, 22, 26, 210],
+                    );
+                    p.text(
+                        window,
+                        hint,
+                        CANVAS_W / 2.0,
+                        54.0,
+                        28.0,
+                        TEXT,
+                        false,
+                        Align::Center,
+                    );
                 }
             }
         }
     }
 
+    fn draw_ambient(&mut self, window: &mut Window) {
+        if self.is_streaming() {
+            return;
+        }
+        let xbox = matches!(self.screen, Screen::Xbox)
+            || matches!(self.screen, Screen::Settings) && self.settings_xbox;
+        let accent = if xbox { XBOX_ACCENT } else { ACCENT };
+        let t = self.clock.elapsed().as_secs_f32();
+        let p = &mut self.painter;
+        for i in 0..4 {
+            let phase = t * (0.18 + i as f32 * 0.035) + i as f32 * 1.7;
+            let y = 130.0 + i as f32 * 205.0 + phase.sin() * 38.0;
+            let x = -420.0 + ((phase.cos() + 1.0) * 0.5) * 620.0;
+            p.round_rect(
+                window,
+                Rect::new(x, y, 1500.0, 2.0 + (i % 2) as f32),
+                2.0,
+                [accent[0], accent[1], accent[2], 15],
+            );
+        }
+        for i in 0..18 {
+            let phase = t * (0.14 + (i % 5) as f32 * 0.025) + i as f32 * 2.13;
+            let x = (i as f32 * 113.0 + phase.cos() * 32.0).rem_euclid(CANVAS_W);
+            let y = (i as f32 * 71.0 + phase.sin() * 42.0).rem_euclid(CANVAS_H);
+            let alpha = (22.0 + phase.sin().abs() * 24.0) as u8;
+            p.round_rect(
+                window,
+                Rect::new(x, y, 3.0, 3.0),
+                2.0,
+                [accent[0], accent[1], accent[2], alpha],
+            );
+        }
+    }
+
+    fn draw_boot_splash(&mut self, window: &mut Window) {
+        let t = self.clock.elapsed().as_secs_f32();
+        let until = self.boot_splash_until.unwrap_or_else(Instant::now);
+        let left = until
+            .saturating_duration_since(Instant::now())
+            .as_secs_f32();
+        let visible = ((2.1 - left) / 0.35)
+            .clamp(0.0, 1.0)
+            .min((left / 0.35).clamp(0.0, 1.0));
+        let p = &mut self.painter;
+        let center = Rect::new(CANVAS_W / 2.0 - 92.0, 360.0, 184.0, 184.0);
+        let pulse = (t * 2.3).sin().abs();
+        p.halo(
+            window,
+            center,
+            92.0,
+            8.0,
+            [
+                ACCENT[0],
+                ACCENT[1],
+                ACCENT[2],
+                ((96.0 + pulse * 120.0) * visible) as u8,
+            ],
+        );
+        p.round_rect(window, center, 92.0, [8, 18, 34, (235.0 * visible) as u8]);
+        p.text(
+            window,
+            "PS",
+            CANVAS_W / 2.0,
+            408.0,
+            78.0,
+            [255, 255, 255, (255.0 * visible) as u8],
+            true,
+            Align::Center,
+        );
+        p.text(
+            window,
+            "PLAYSTATION",
+            CANVAS_W / 2.0,
+            590.0,
+            34.0,
+            TEXT,
+            true,
+            Align::Center,
+        );
+        for i in 0..64 {
+            let phase = i as f32 / 64.0 * std::f32::consts::TAU;
+            let radius = 120.0 + (phase * 2.0 + t * 1.8).sin() * 26.0 + (t * 0.9).sin() * 12.0;
+            let x = CANVAS_W / 2.0 + phase.cos() * radius;
+            let y = 452.0 + phase.sin() * radius * 0.48;
+            let size = 2.0 + (phase + t).sin().abs() * 3.0;
+            p.round_rect(
+                window,
+                Rect::new(x, y, size, size),
+                size / 2.0,
+                [93, 176, 255, (180.0 * visible) as u8],
+            );
+        }
+        p.fill(
+            window,
+            Rect::new(0.0, 0.0, CANVAS_W, CANVAS_H),
+            [4, 8, 17, ((1.0 - visible) * 180.0) as u8],
+        );
+    }
+
     fn passcode_event(&mut self, event: InputEvent, window: &Window) {
+        if self
+            .passcode_gate
+            .as_ref()
+            .is_some_and(|gate| gate.unlock_until.is_some())
+        {
+            return;
+        }
         match event {
             InputEvent::Text(text) => {
                 if let Some(gate) = &mut self.passcode_gate
@@ -1522,9 +2269,19 @@ impl App {
                     self.dirty = true;
                 }
             }
-            InputEvent::Key { scancode, keycode, pressed: true, repeat, .. } if !repeat => {
+            InputEvent::Key {
+                scancode,
+                keycode,
+                pressed: true,
+                repeat,
+                ..
+            } if !repeat => {
                 if is_remote_back(scancode, keycode) || scancode == SCANCODE_ESCAPE {
-                    if self.passcode_gate.as_ref().is_some_and(|gate| gate.keyboard_open) {
+                    if self
+                        .passcode_gate
+                        .as_ref()
+                        .is_some_and(|gate| gate.keyboard_open)
+                    {
                         self.close_passcode_keyboard();
                     } else {
                         self.cancel_passcode_change();
@@ -1534,7 +2291,11 @@ impl App {
                         gate.input.pop();
                     }
                 } else if matches!(scancode, SCANCODE_RETURN | SCANCODE_KP_ENTER) {
-                    if self.passcode_gate.as_ref().is_some_and(|gate| gate.keyboard_open) {
+                    if self
+                        .passcode_gate
+                        .as_ref()
+                        .is_some_and(|gate| gate.keyboard_open)
+                    {
                         self.close_passcode_keyboard();
                     } else {
                         self.submit_passcode();
@@ -1560,21 +2321,69 @@ impl App {
                 }
                 self.dirty = true;
             }
-            InputEvent::Key { scancode: SCANCODE_UP, pressed: true, repeat: false, .. }
-            | InputEvent::ControllerButton { button: 11, pressed: true, .. } => self.passcode_nav(Nav::Up),
-            InputEvent::Key { scancode: SCANCODE_DOWN, pressed: true, repeat: false, .. }
-            | InputEvent::ControllerButton { button: 12, pressed: true, .. } => self.passcode_nav(Nav::Down),
-            InputEvent::Key { scancode: SCANCODE_LEFT, pressed: true, repeat: false, .. }
-            | InputEvent::ControllerButton { button: 13, pressed: true, .. } => self.passcode_nav(Nav::Left),
-            InputEvent::Key { scancode: SCANCODE_RIGHT, pressed: true, repeat: false, .. }
-            | InputEvent::ControllerButton { button: 14, pressed: true, .. } => self.passcode_nav(Nav::Right),
-            InputEvent::Key { scancode: SCANCODE_RETURN | SCANCODE_KP_ENTER, pressed: true, repeat: false, .. }
-            | InputEvent::ControllerButton { button: 0, pressed: true, .. } => self.passcode_nav(Nav::Select),
+            InputEvent::Key {
+                scancode: SCANCODE_UP,
+                pressed: true,
+                repeat: false,
+                ..
+            }
+            | InputEvent::ControllerButton {
+                button: 11,
+                pressed: true,
+                ..
+            } => self.passcode_nav(Nav::Up),
+            InputEvent::Key {
+                scancode: SCANCODE_DOWN,
+                pressed: true,
+                repeat: false,
+                ..
+            }
+            | InputEvent::ControllerButton {
+                button: 12,
+                pressed: true,
+                ..
+            } => self.passcode_nav(Nav::Down),
+            InputEvent::Key {
+                scancode: SCANCODE_LEFT,
+                pressed: true,
+                repeat: false,
+                ..
+            }
+            | InputEvent::ControllerButton {
+                button: 13,
+                pressed: true,
+                ..
+            } => self.passcode_nav(Nav::Left),
+            InputEvent::Key {
+                scancode: SCANCODE_RIGHT,
+                pressed: true,
+                repeat: false,
+                ..
+            }
+            | InputEvent::ControllerButton {
+                button: 14,
+                pressed: true,
+                ..
+            } => self.passcode_nav(Nav::Right),
+            InputEvent::Key {
+                scancode: SCANCODE_RETURN | SCANCODE_KP_ENTER,
+                pressed: true,
+                repeat: false,
+                ..
+            }
+            | InputEvent::ControllerButton {
+                button: 0,
+                pressed: true,
+                ..
+            } => self.passcode_nav(Nav::Select),
             InputEvent::MouseMotion { x, y, .. } => {
                 self.mouse = self.painter.to_canvas(window, x, y);
                 self.dirty = true;
             }
-            InputEvent::MouseButton { button: 1, pressed: true } => {
+            InputEvent::MouseButton {
+                button: 1,
+                pressed: true,
+            } => {
                 let (x, y) = self.mouse;
                 if passcode_entry_rect().contains(x, y) {
                     self.passcode_focus(0);
@@ -1600,11 +2409,17 @@ impl App {
     fn passcode_nav(&mut self, nav: Nav) {
         match nav {
             Nav::Left | Nav::Up => {
-                let focus = self.passcode_gate.as_ref().map_or(0, |gate| (gate.focus + 2) % 3);
+                let focus = self
+                    .passcode_gate
+                    .as_ref()
+                    .map_or(0, |gate| (gate.focus + 2) % 3);
                 self.passcode_focus(focus);
             }
             Nav::Right | Nav::Down => {
-                let focus = self.passcode_gate.as_ref().map_or(0, |gate| (gate.focus + 1) % 3);
+                let focus = self
+                    .passcode_gate
+                    .as_ref()
+                    .map_or(0, |gate| (gate.focus + 1) % 3);
                 self.passcode_focus(focus);
             }
             Nav::Select => match self.passcode_gate.as_ref().map(|gate| gate.focus) {
@@ -1614,7 +2429,11 @@ impl App {
                 _ => {}
             },
             Nav::Back => {
-                if self.passcode_gate.as_ref().is_some_and(|gate| gate.keyboard_open) {
+                if self
+                    .passcode_gate
+                    .as_ref()
+                    .is_some_and(|gate| gate.keyboard_open)
+                {
                     self.close_passcode_keyboard();
                 } else {
                     self.cancel_passcode_change();
@@ -1631,7 +2450,9 @@ impl App {
     }
 
     fn open_passcode_keyboard(&mut self) {
-        let Some(gate) = &mut self.passcode_gate else { return };
+        let Some(gate) = &mut self.passcode_gate else {
+            return;
+        };
         if !gate.keyboard_open {
             gfn_sdl::start_text_input();
             gate.keyboard_open = true;
@@ -1648,7 +2469,9 @@ impl App {
     }
 
     fn cancel_passcode_change(&mut self) {
-        let Some(gate) = &mut self.passcode_gate else { return };
+        let Some(gate) = &mut self.passcode_gate else {
+            return;
+        };
         if gate.stage != PasscodeStage::Unlock {
             if gate.keyboard_open {
                 gfn_sdl::stop_text_input();
@@ -1664,7 +2487,9 @@ impl App {
     }
 
     fn secondary_passcode_action(&mut self) {
-        let Some(gate) = &mut self.passcode_gate else { return };
+        let Some(gate) = &mut self.passcode_gate else {
+            return;
+        };
         if gate.stage == PasscodeStage::Unlock {
             gate.stage = PasscodeStage::Current;
             gate.input.clear();
@@ -1676,7 +2501,9 @@ impl App {
     }
 
     fn submit_passcode(&mut self) {
-        let Some(gate) = &mut self.passcode_gate else { return };
+        let Some(gate) = &mut self.passcode_gate else {
+            return;
+        };
         let input = std::mem::take(&mut gate.input);
         gate.message.clear();
         match gate.stage {
@@ -1685,9 +2512,10 @@ impl App {
                     if gate.keyboard_open {
                         gfn_sdl::stop_text_input();
                     }
-                    self.passcode_gate = None;
+                    gate.unlock_until = Some(Instant::now() + Duration::from_millis(450));
                 } else {
                     gate.message = "Incorrect password. Try again.".into();
+                    gate.shake_until = Some(Instant::now() + Duration::from_millis(520));
                 }
             }
             PasscodeStage::Current => {
@@ -1729,7 +2557,10 @@ impl App {
     }
 
     fn draw_passcode(&mut self, window: &mut Window) {
-        let gate = self.passcode_gate.as_ref().expect("passcode gate is active");
+        let gate = self
+            .passcode_gate
+            .as_ref()
+            .expect("passcode gate is active");
         let prompt = match gate.stage {
             PasscodeStage::Unlock => "Enter your password",
             PasscodeStage::Current => "Enter your current password",
@@ -1742,19 +2573,94 @@ impl App {
             PasscodeStage::New => "Continue",
             PasscodeStage::Confirm => "Save password",
         };
-        let secondary = if gate.stage == PasscodeStage::Unlock { "Change password" } else { "Cancel" };
-        let masked = "*".repeat(gate.input.len());
+        let secondary = if gate.stage == PasscodeStage::Unlock {
+            "Change password"
+        } else {
+            "Cancel"
+        };
+        let digit_count = gate.input.len();
         let message = gate.message.clone();
         let focus = gate.focus;
+        let unlock_progress = gate.unlock_until.map_or(0.0, |until| {
+            (0.45
+                - until
+                    .saturating_duration_since(Instant::now())
+                    .as_secs_f32())
+            .clamp(0.0, 0.45)
+                / 0.45
+        });
+        let zoom = 1.0 + unlock_progress * 0.2;
+        let shake = gate.shake_until.map_or(0.0, |until| {
+            let left = until
+                .saturating_duration_since(Instant::now())
+                .as_secs_f32();
+            if left <= 0.0 {
+                0.0
+            } else {
+                (left * 52.0).sin() * left * 26.0
+            }
+        });
+        let shake = shake * (1.0 - unlock_progress);
+        let zoom_rect = |rect: Rect| Rect {
+            x: CANVAS_W / 2.0 + (rect.x - CANVAS_W / 2.0) * zoom + shake,
+            y: CANVAS_H / 2.0 + (rect.y - CANVAS_H / 2.0) * zoom,
+            w: rect.w * zoom,
+            h: rect.h * zoom,
+        };
+        let zoom_y = |y: f32| CANVAS_H / 2.0 + (y - CANVAS_H / 2.0) * zoom;
         let p = &mut self.painter;
-        brand(p, window);
-        p.text(window, prompt, CANVAS_W / 2.0, 330.0, 52.0, TEXT, true, Align::Center);
-        let entry = passcode_entry_rect();
-        p.round_rect(window, entry, 18.0, if focus == 0 { BUTTON } else { PANEL });
+        let card = zoom_rect(Rect::new(CANVAS_W / 2.0 - 430.0, 225.0, 860.0, 650.0));
+        p.round_rect(
+            window,
+            Rect::new(0.0, 0.0, CANVAS_W, CANVAS_H),
+            0.0,
+            [4, 8, 17, 74],
+        );
+        p.round_rect(window, card, 34.0, [17, 25, 39, 224]);
+        p.halo(window, card, 34.0, 2.0, [0, 112, 209, 94]);
+        p.text(
+            window,
+            "PS5  ·  SECURE PROFILE",
+            CANVAS_W / 2.0 + shake,
+            zoom_y(276.0),
+            24.0,
+            [118, 177, 235, 255],
+            true,
+            Align::Center,
+        );
+        p.text(
+            window,
+            prompt,
+            CANVAS_W / 2.0 + shake,
+            zoom_y(340.0),
+            48.0,
+            TEXT,
+            true,
+            Align::Center,
+        );
+        let entry = zoom_rect(Rect::new(CANVAS_W / 2.0 - 350.0, 438.0, 700.0, 94.0));
+        p.round_rect(window, entry, 24.0, [9, 15, 25, 232]);
         if focus == 0 {
-            p.halo(window, entry, 18.0, 4.0, ACCENT);
+            p.halo(window, entry, 24.0, 3.0, ACCENT);
         }
-        p.text(window, if masked.is_empty() { "Enter password" } else { &masked }, CANVAS_W / 2.0, entry.y + 26.0, 42.0, if masked.is_empty() { DIM } else { TEXT }, true, Align::Center);
+        let dot = 18.0 * zoom;
+        let gap = 38.0 * zoom;
+        let first = CANVAS_W / 2.0 + shake - (12.0 * gap - (gap - dot)) / 2.0 + dot / 2.0;
+        for index in 0..12 {
+            let active = index < digit_count;
+            let circle = Rect::new(
+                first + index as f32 * gap - dot / 2.0,
+                entry.y + 37.0 * zoom,
+                dot,
+                dot,
+            );
+            if active {
+                p.halo(window, circle, dot / 2.0, 3.0, [0, 112, 209, 150]);
+                p.round_rect(window, circle, dot / 2.0, ACCENT);
+            } else {
+                p.round_rect(window, circle, dot / 2.0, [88, 110, 139, 150]);
+            }
+        }
         for (index, (rect, label)) in [
             (passcode_primary_rect(), primary),
             (passcode_secondary_rect(), secondary),
@@ -1762,18 +2668,55 @@ impl App {
         .into_iter()
         .enumerate()
         {
+            let rect = zoom_rect(rect);
             let focused = focus == index + 1;
             p.round_rect(window, rect, 14.0, if focused { ACCENT } else { BUTTON });
             if focused {
                 p.halo(window, rect, 14.0, 4.0, ACCENT);
             }
-            p.text(window, label, rect.x + rect.w / 2.0, rect.y + 18.0, 30.0, if focused { ON_ACCENT } else { TEXT }, true, Align::Center);
+            p.text(
+                window,
+                label,
+                rect.x + rect.w / 2.0,
+                rect.y + 18.0,
+                30.0,
+                if focused { ON_ACCENT } else { TEXT },
+                true,
+                Align::Center,
+            );
         }
         if !message.is_empty() {
-            p.text(window, &message, CANVAS_W / 2.0, 800.0, 28.0, WARN, false, Align::Center);
+            p.text(
+                window,
+                &message,
+                CANVAS_W / 2.0 + shake,
+                zoom_y(760.0),
+                26.0,
+                WARN,
+                false,
+                Align::Center,
+            );
         }
-        p.text(window, "Use OK to type with the TV keyboard; enter digits only.", CANVAS_W / 2.0, 880.0, 26.0, DIM, false, Align::Center);
-        footer(p, window, "Left/Right  Choose     OK  Select     Back  Cancel");
+        p.text(
+            window,
+            "Enter your profile passcode to continue",
+            CANVAS_W / 2.0 + shake,
+            zoom_y(832.0),
+            23.0,
+            DIM,
+            false,
+            Align::Center,
+        );
+        footer(
+            p,
+            window,
+            "Left/Right  Choose     OK  Select     Back  Cancel",
+        );
+        p.fill(
+            window,
+            Rect::new(0.0, 0.0, CANVAS_W, CANVAS_H),
+            [4, 8, 17, (unlock_progress * 255.0) as u8],
+        );
     }
 
     fn draw_stats(&mut self, window: &mut Window) {
@@ -1782,12 +2725,35 @@ impl App {
         let (x, y, w) = (40.0, 130.0, 620.0);
         let (line, size) = (40.0, 26.0);
         let p = &mut self.painter;
-        p.round_rect(window, Rect::new(x, y, w, 32.0 + rows.len() as f32 * line), 16.0, [20, 22, 26, 210]);
+        p.round_rect(
+            window,
+            Rect::new(x, y, w, 32.0 + rows.len() as f32 * line),
+            16.0,
+            [20, 22, 26, 210],
+        );
         for (i, (label, value, warn)) in rows.iter().enumerate() {
             let row_y = y + 16.0 + i as f32 * line;
-            p.text(window, label, x + 24.0, row_y, size, DIM, false, Align::Left);
+            p.text(
+                window,
+                label,
+                x + 24.0,
+                row_y,
+                size,
+                DIM,
+                false,
+                Align::Left,
+            );
             let value = p.fit(value, size, true, w - 220.0);
-            p.text(window, &value, x + w - 24.0, row_y, size, if *warn { WARN } else { TEXT }, true, Align::Right);
+            p.text(
+                window,
+                &value,
+                x + w - 24.0,
+                row_y,
+                size,
+                if *warn { WARN } else { TEXT },
+                true,
+                Align::Right,
+            );
         }
     }
 
@@ -1798,15 +2764,35 @@ impl App {
             h += 70.0;
         }
         if !menu.message.is_empty() {
-            let message_w = if menu.qr.is_some() { w - 96.0 - 340.0 } else { w - 96.0 };
-            let message_h = self.painter.paragraph_height(&menu.message, 30.0, message_w);
-            h += if menu.qr.is_some() { message_h.max(340.0) + 24.0 } else { message_h + 24.0 };
+            let message_w = if menu.qr.is_some() {
+                w - 96.0 - 340.0
+            } else {
+                w - 96.0
+            };
+            let message_h = self
+                .painter
+                .paragraph_height(&menu.message, 30.0, message_w);
+            h += if menu.qr.is_some() {
+                message_h.max(340.0) + 24.0
+            } else {
+                message_h + 24.0
+            };
         }
         let buttons_rel = h;
         h += menu.items.len() as f32 * 84.0 + 32.0;
         let (x, y) = ((CANVAS_W - w) / 2.0, (CANVAS_H - h) / 2.0);
-        let qr = menu.qr.as_ref().map(|_| Rect::new(x + w - 48.0 - 300.0, y + 118.0, 300.0, 300.0));
-        MenuLayout { x, y, w, h, buttons_y: y + buttons_rel, qr }
+        let qr = menu
+            .qr
+            .as_ref()
+            .map(|_| Rect::new(x + w - 48.0 - 300.0, y + 118.0, 300.0, 300.0));
+        MenuLayout {
+            x,
+            y,
+            w,
+            h,
+            buttons_y: y + buttons_rel,
+            qr,
+        }
     }
 
     fn draw_menu(&mut self, window: &mut Window) {
@@ -1820,29 +2806,76 @@ impl App {
         let layout = self.menu_layout(menu);
         let buttons = self.menu_buttons();
         let p = &mut self.painter;
-        p.fill(window, Rect::new(-CANVAS_W, -CANVAS_H, CANVAS_W * 3.0, CANVAS_H * 3.0), SCRIM);
-        p.round_rect(window, Rect::new(layout.x, layout.y, layout.w, layout.h), 24.0, PANEL);
+        p.fill(
+            window,
+            Rect::new(-CANVAS_W, -CANVAS_H, CANVAS_W * 3.0, CANVAS_H * 3.0),
+            SCRIM,
+        );
+        p.round_rect(
+            window,
+            Rect::new(layout.x, layout.y, layout.w, layout.h),
+            24.0,
+            PANEL,
+        );
         let mut y = layout.y + 48.0;
         if !menu.title.is_empty() {
-            p.text(window, &menu.title, layout.x + 48.0, y, 40.0, TEXT, true, Align::Left);
+            p.text(
+                window,
+                &menu.title,
+                layout.x + 48.0,
+                y,
+                40.0,
+                TEXT,
+                true,
+                Align::Left,
+            );
             y += 70.0;
         }
         if !menu.message.is_empty() {
-            let message_w = if layout.qr.is_some() { layout.w - 96.0 - 340.0 } else { layout.w - 96.0 };
-            p.paragraph(window, &menu.message, Rect::new(layout.x + 48.0, y, message_w, 400.0), 30.0, DIM, Align::Left);
+            let message_w = if layout.qr.is_some() {
+                layout.w - 96.0 - 340.0
+            } else {
+                layout.w - 96.0
+            };
+            p.paragraph(
+                window,
+                &menu.message,
+                Rect::new(layout.x + 48.0, y, message_w, 400.0),
+                30.0,
+                DIM,
+                Align::Left,
+            );
         }
         if let Some(qr) = layout.qr {
             p.round_rect(window, qr.inset(-12.0), 16.0, [255, 255, 255, 255]);
             if let Some(texture) = menu.texture.as_ref() {
                 p.image(window, texture, qr, 255);
             }
-            p.text(window, "Scan with your phone", qr.x + qr.w / 2.0, qr.y + qr.h + 24.0, 22.0, DIM, false, Align::Center);
+            p.text(
+                window,
+                "Scan with your phone",
+                qr.x + qr.w / 2.0,
+                qr.y + qr.h + 24.0,
+                22.0,
+                DIM,
+                false,
+                Align::Center,
+            );
         }
         for (i, ((label, _), rect)) in menu.items.iter().zip(buttons).enumerate() {
             let focused = i == menu.focus;
             p.round_rect(window, rect, 14.0, if focused { ACCENT } else { BUTTON });
             let label = p.fit(label, 30.0, true, rect.w - 48.0);
-            p.text(window, &label, rect.x + rect.w / 2.0, rect.y + 15.0, 30.0, if focused { ON_ACCENT } else { TEXT }, true, Align::Center);
+            p.text(
+                window,
+                &label,
+                rect.x + rect.w / 2.0,
+                rect.y + 15.0,
+                30.0,
+                if focused { ON_ACCENT } else { TEXT },
+                true,
+                Align::Center,
+            );
         }
     }
 }
@@ -1870,6 +2903,8 @@ struct PasscodeGate {
     focus: usize,
     keyboard_open: bool,
     message: String,
+    shake_until: Option<Instant>,
+    unlock_until: Option<Instant>,
 }
 
 impl PasscodeGate {
@@ -1882,20 +2917,22 @@ impl PasscodeGate {
             focus: 0,
             keyboard_open: false,
             message: String::new(),
+            shake_until: None,
+            unlock_until: None,
         }
     }
 }
 
 fn passcode_entry_rect() -> Rect {
-    Rect::new(CANVAS_W / 2.0 - 300.0, 440.0, 600.0, 92.0)
+    Rect::new(CANVAS_W / 2.0 - 350.0, 438.0, 700.0, 94.0)
 }
 
 fn passcode_primary_rect() -> Rect {
-    Rect::new(CANVAS_W / 2.0 - 300.0, 600.0, 280.0, 76.0)
+    Rect::new(CANVAS_W / 2.0 - 300.0, 636.0, 280.0, 76.0)
 }
 
 fn passcode_secondary_rect() -> Rect {
-    Rect::new(CANVAS_W / 2.0 + 20.0, 600.0, 280.0, 76.0)
+    Rect::new(CANVAS_W / 2.0 + 20.0, 636.0, 280.0, 76.0)
 }
 
 #[derive(Default)]
@@ -1937,12 +2974,21 @@ impl ExitChord {
 impl App {
     /// For the game during a stream, or for the library's search field.
     fn open_keyboard(&mut self) {
-        if self.keyboard.is_some() || !(self.is_streaming() || matches!(self.screen, Screen::Library | Screen::Xbox) && !self.xbox_ui.streaming) {
+        if self.keyboard.is_some()
+            || !(self.is_streaming()
+                || matches!(self.screen, Screen::Library | Screen::Xbox) && !self.xbox_ui.streaming)
+        {
             return;
         }
-        println!("keyboard: open (screen keyboard support={})", gfn_sdl::has_screen_keyboard());
+        println!(
+            "keyboard: open (screen keyboard support={})",
+            gfn_sdl::has_screen_keyboard()
+        );
         gfn_sdl::start_text_input();
-        self.keyboard = Some(Keyboard { opened: Instant::now(), seen: false });
+        self.keyboard = Some(Keyboard {
+            opened: Instant::now(),
+            seen: false,
+        });
         self.dirty = true;
     }
 
@@ -1959,7 +3005,9 @@ impl App {
         if !TV {
             return;
         }
-        let Some(keyboard) = &mut self.keyboard else { return };
+        let Some(keyboard) = &mut self.keyboard else {
+            return;
+        };
         let shown = window.screen_keyboard_shown();
         if shown && !keyboard.seen {
             keyboard.seen = true;
@@ -1968,9 +3016,15 @@ impl App {
             println!("keyboard: closed by the TV");
             self.close_keyboard();
         } else if !shown && keyboard.opened.elapsed() > KEYBOARD_APPEARS_WITHIN {
-            println!("keyboard: did not appear (window focus={})", window.has_input_focus());
+            println!(
+                "keyboard: did not appear (window focus={})",
+                window.has_input_focus()
+            );
             self.close_keyboard();
-            self.notice = Some(("The TV's keyboard didn't open".into(), Instant::now() + NOTICE_FOR));
+            self.notice = Some((
+                "The TV's keyboard didn't open".into(),
+                Instant::now() + NOTICE_FOR,
+            ));
         }
     }
 }
@@ -2018,7 +3072,11 @@ impl App {
                 self.bluetooth.send(Command::Close);
                 self.screen = Screen::Library;
             }
-            Nav::Select => match rows.into_iter().nth(self.controllers_focus).map(|row| row.item) {
+            Nav::Select => match rows
+                .into_iter()
+                .nth(self.controllers_focus)
+                .map(|row| row.item)
+            {
                 Some(Item::Search) => self.bluetooth.send(Command::Search),
                 Some(Item::Device(device)) => self.select_device(device),
                 None => {}
@@ -2037,14 +3095,24 @@ impl App {
             return;
         }
         let first = match device.status {
-            Status::Connected => ("Disconnect".to_owned(), Action::Bluetooth(Command::Disconnect(address.clone()))),
-            Status::Paired | Status::Failed(_) => ("Connect".to_owned(), Action::Bluetooth(Command::Connect(address.clone()))),
+            Status::Connected => (
+                "Disconnect".to_owned(),
+                Action::Bluetooth(Command::Disconnect(address.clone())),
+            ),
+            Status::Paired | Status::Failed(_) => (
+                "Connect".to_owned(),
+                Action::Bluetooth(Command::Connect(address.clone())),
+            ),
             _ => return,
         };
         self.menu = Some(Menu::new(
             device.name,
             "",
-            vec![first, ("Forget".into(), Action::Bluetooth(Command::Forget(address))), ("Cancel".into(), Action::CloseMenu)],
+            vec![
+                first,
+                ("Forget".into(), Action::Bluetooth(Command::Forget(address))),
+                ("Cancel".into(), Action::CloseMenu),
+            ],
             Action::CloseMenu,
         ));
     }
@@ -2054,28 +3122,67 @@ impl App {
         let mut rows = Vec::new();
         let mut labels = Vec::new();
         let mut y = LIST_TOP;
-        let section = |rows: &mut Vec<Row>, labels: &mut Vec<Label>, y: &mut f32, title, devices: &[bluetooth::Device], empty| {
-            labels.push(Label { text: title, y: *y, heading: true });
+        let section = |rows: &mut Vec<Row>,
+                       labels: &mut Vec<Label>,
+                       y: &mut f32,
+                       title,
+                       devices: &[bluetooth::Device],
+                       empty| {
+            labels.push(Label {
+                text: title,
+                y: *y,
+                heading: true,
+            });
             *y += 56.0;
             if devices.is_empty() {
-                labels.push(Label { text: empty, y: *y, heading: false });
+                labels.push(Label {
+                    text: empty,
+                    y: *y,
+                    heading: false,
+                });
                 *y += 64.0;
             }
             for device in devices {
-                rows.push(Row { rect: Rect::new(LIST_X, *y, LIST_W, ROW_INNER), item: Item::Device(device.clone()) });
+                rows.push(Row {
+                    rect: Rect::new(LIST_X, *y, LIST_W, ROW_INNER),
+                    item: Item::Device(device.clone()),
+                });
                 *y += ROW_STEP;
             }
             *y += 24.0;
         };
-        section(&mut rows, &mut labels, &mut y, "Your controllers", &snapshot.paired, "None paired yet");
-        let empty = if snapshot.searching { "Looking for devices in pairing mode…" } else { "Nothing found" };
-        section(&mut rows, &mut labels, &mut y, "Nearby", &snapshot.nearby, empty);
+        section(
+            &mut rows,
+            &mut labels,
+            &mut y,
+            "Your controllers",
+            &snapshot.paired,
+            "None paired yet",
+        );
+        let empty = if snapshot.searching {
+            "Looking for devices in pairing mode…"
+        } else {
+            "Nothing found"
+        };
+        section(
+            &mut rows,
+            &mut labels,
+            &mut y,
+            "Nearby",
+            &snapshot.nearby,
+            empty,
+        );
         if !snapshot.searching && snapshot.unavailable.is_none() {
-            rows.push(Row { rect: Rect::new(LIST_X, y, 360.0, 68.0), item: Item::Search });
+            rows.push(Row {
+                rect: Rect::new(LIST_X, y, 360.0, 68.0),
+                item: Item::Search,
+            });
         }
         // Keep the focused row on screen.
         let focus = self.controllers_focus.min(rows.len().saturating_sub(1));
-        let scroll = rows.get(focus).map_or(0.0, |row| (row.rect.y + row.rect.h - LIST_BOTTOM).max(0.0));
+        let scroll = rows
+            .get(focus)
+            .map_or(0.0, |row| (row.rect.y + row.rect.h - LIST_BOTTOM).max(0.0));
         for row in &mut rows {
             row.rect.y -= scroll;
         }
@@ -2095,11 +3202,29 @@ impl App {
         let focus = self.controllers_focus.min(rows.len().saturating_sub(1));
         let snapshot = self.controllers.clone();
         let p = &mut self.painter;
-        p.text(window, "Controllers", MARGIN, 64.0, 48.0, TEXT, true, Align::Left);
+        p.text(
+            window,
+            "Controllers",
+            MARGIN,
+            64.0,
+            48.0,
+            TEXT,
+            true,
+            Align::Left,
+        );
         footer(p, window, "OK  Select     Back  Done");
 
         let mut y = LIST_TOP;
-        p.text(window, "Pair a controller", MARGIN, y, 36.0, TEXT, true, Align::Left);
+        p.text(
+            window,
+            "Pair a controller",
+            MARGIN,
+            y,
+            36.0,
+            TEXT,
+            true,
+            Align::Left,
+        );
         y += 70.0;
         for step in [
             "1. Put the controller in pairing mode.",
@@ -2108,24 +3233,69 @@ impl App {
             "8BitDo, Switch Pro: hold the pair button.",
             "2. Pick it under Nearby when it shows up.",
         ] {
-            let indent = if step.as_bytes().get(1) == Some(&b'.') { 0.0 } else { 32.0 };
+            let indent = if step.as_bytes().get(1) == Some(&b'.') {
+                0.0
+            } else {
+                32.0
+            };
             let color = if indent == 0.0 { TEXT } else { DIM };
-            y += p.paragraph(window, step, Rect::new(MARGIN + indent, y, 600.0 - indent, 200.0), 28.0, color, Align::Left) + 14.0;
+            y += p.paragraph(
+                window,
+                step,
+                Rect::new(MARGIN + indent, y, 600.0 - indent, 200.0),
+                28.0,
+                color,
+                Align::Left,
+            ) + 14.0;
         }
         if let Some(reason) = &snapshot.unavailable {
             y += 30.0;
-            p.paragraph(window, &format!("Bluetooth isn't available: {reason}"), Rect::new(MARGIN, y, 600.0, 300.0), 28.0, WARN, Align::Left);
+            p.paragraph(
+                window,
+                &format!("Bluetooth isn't available: {reason}"),
+                Rect::new(MARGIN, y, 600.0, 300.0),
+                28.0,
+                WARN,
+                Align::Left,
+            );
         } else if snapshot.searching {
             y += 40.0;
             spinner(p, window, MARGIN + 30.0, y + 16.0, t);
-            p.text(window, "Searching", MARGIN + 80.0, y, 30.0, DIM, false, Align::Left);
+            p.text(
+                window,
+                "Searching",
+                MARGIN + 80.0,
+                y,
+                30.0,
+                DIM,
+                false,
+                Align::Left,
+            );
         }
 
-        let clip = p.area(Rect::new(LIST_X - 16.0, LIST_TOP - 16.0, LIST_W + 32.0, LIST_BOTTOM - LIST_TOP + 32.0));
+        let clip = p.area(Rect::new(
+            LIST_X - 16.0,
+            LIST_TOP - 16.0,
+            LIST_W + 32.0,
+            LIST_BOTTOM - LIST_TOP + 32.0,
+        ));
         window.clip(Some(clip));
         for label in &labels {
-            let (size, color) = if label.heading { (30.0, TEXT) } else { (28.0, DIM) };
-            p.text(window, label.text, LIST_X, label.y, size, color, label.heading, Align::Left);
+            let (size, color) = if label.heading {
+                (30.0, TEXT)
+            } else {
+                (28.0, DIM)
+            };
+            p.text(
+                window,
+                label.text,
+                LIST_X,
+                label.y,
+                size,
+                color,
+                label.heading,
+                Align::Left,
+            );
         }
         for (index, row) in rows.iter().enumerate() {
             let focused = index == focus;
@@ -2134,18 +3304,44 @@ impl App {
             }
             match &row.item {
                 Item::Search => {
-                    p.round_rect(window, row.rect, 14.0, if focused { ACCENT } else { BUTTON });
+                    p.round_rect(
+                        window,
+                        row.rect,
+                        14.0,
+                        if focused { ACCENT } else { BUTTON },
+                    );
                     let color = if focused { ON_ACCENT } else { TEXT };
-                    p.text(window, "Search again", row.rect.x + row.rect.w / 2.0, row.rect.y + 15.0, 30.0, color, true, Align::Center);
+                    p.text(
+                        window,
+                        "Search again",
+                        row.rect.x + row.rect.w / 2.0,
+                        row.rect.y + 15.0,
+                        30.0,
+                        color,
+                        true,
+                        Align::Center,
+                    );
                 }
                 Item::Device(device) => {
                     p.round_rect(window, row.rect, 14.0, if focused { BUTTON } else { PANEL });
                     let name = p.fit(&device.name, 30.0, true, row.rect.w - 64.0);
                     let name_color = if device.controller { TEXT } else { DIM };
-                    p.text(window, &name, row.rect.x + 32.0, row.rect.y + 10.0, 30.0, name_color, true, Align::Left);
+                    p.text(
+                        window,
+                        &name,
+                        row.rect.x + 32.0,
+                        row.rect.y + 10.0,
+                        30.0,
+                        name_color,
+                        true,
+                        Align::Left,
+                    );
                     let (status, color) = match &device.status {
                         Status::Connected => ("Connected".to_owned(), ACCENT),
-                        Status::Paired => ("Not connected. Turn it on, or select to connect.".to_owned(), DIM),
+                        Status::Paired => (
+                            "Not connected. Turn it on, or select to connect.".to_owned(),
+                            DIM,
+                        ),
                         Status::Nearby => ("Select to pair".to_owned(), DIM),
                         Status::Pairing => ("Pairing…".to_owned(), TEXT),
                         Status::Connecting => ("Connecting…".to_owned(), TEXT),
@@ -2153,7 +3349,16 @@ impl App {
                         Status::Failed(message) => (message.clone(), WARN),
                     };
                     let status = p.fit(&status, 24.0, false, row.rect.w - 64.0);
-                    p.text(window, &status, row.rect.x + 32.0, row.rect.y + 50.0, 24.0, color, false, Align::Left);
+                    p.text(
+                        window,
+                        &status,
+                        row.rect.x + 32.0,
+                        row.rect.y + 50.0,
+                        24.0,
+                        color,
+                        false,
+                        Align::Left,
+                    );
                 }
             }
         }
@@ -2163,9 +3368,17 @@ impl App {
     /// The controllers screen animates while it searches or something is in progress.
     fn controllers_busy(&self) -> bool {
         self.controllers.searching
-            || self.controllers.paired.iter().chain(&self.controllers.nearby).any(|d| {
-                matches!(d.status, Status::Pairing | Status::Connecting | Status::Disconnecting)
-            })
+            || self
+                .controllers
+                .paired
+                .iter()
+                .chain(&self.controllers.nearby)
+                .any(|d| {
+                    matches!(
+                        d.status,
+                        Status::Pairing | Status::Connecting | Status::Disconnecting
+                    )
+                })
     }
 }
 
@@ -2182,7 +3395,14 @@ enum SettingRow {
 }
 
 impl SettingRow {
-    const GFN: [Self; 6] = [Self::Resolution, Self::FrameRate, Self::Bitrate, Self::Codec, Self::Hdr, Self::Player];
+    const GFN: [Self; 6] = [
+        Self::Resolution,
+        Self::FrameRate,
+        Self::Bitrate,
+        Self::Codec,
+        Self::Hdr,
+        Self::Player,
+    ];
     const XBOX: [Self; 2] = [Self::XboxResolution, Self::XboxFrameRate];
 
     fn label(self) -> &'static str {
@@ -2200,14 +3420,30 @@ impl SettingRow {
 
     fn help(self) -> &'static str {
         match self {
-            Self::Resolution => "The picture size the server streams. 1440p and 4K need a membership that includes them; otherwise the server picks the closest size it allows.",
-            Self::FrameRate => "Frames per second. 120 fps depends on your membership and the game; the server falls back to what it allows.",
-            Self::Bitrate => "The most data the stream may use. Higher is sharper but needs a steadier network; on Wi-Fi, 20 Mbps or less avoids stutter.",
-            Self::Codec => "H.265 gives a sharper picture at the same bitrate; AV1 sharper still, on TVs from 2020 on. H.264 may respond a few milliseconds faster. This version does not check which codecs your TV decodes: if a stream does not start, choose another.",
-            Self::Hdr => "Streams HDR10 when the game and your membership support it, and needs H.265 (turning it on selects it). Experimental on this TV.",
-            Self::Player => "Starfish is the TV's media player. NDL feeds the decoder directly and may respond faster, but plays only H.264 without HDR (choosing it selects H.264). Experimental.",
-            Self::XboxResolution => "Xbox Cloud Gaming supports 720p and 1080p in this app. The requested resolution and TV decoder output are changed together.",
-            Self::XboxFrameRate => "Xbox Cloud Gaming supports up to 60 fps here. Changes apply when the next Xbox game starts.",
+            Self::Resolution => {
+                "The picture size the server streams. 1440p and 4K need a membership that includes them; otherwise the server picks the closest size it allows."
+            }
+            Self::FrameRate => {
+                "Frames per second. 120 fps depends on your membership and the game; the server falls back to what it allows."
+            }
+            Self::Bitrate => {
+                "The most data the stream may use. Higher is sharper but needs a steadier network; on Wi-Fi, 20 Mbps or less avoids stutter."
+            }
+            Self::Codec => {
+                "H.265 gives a sharper picture at the same bitrate; AV1 sharper still, on TVs from 2020 on. H.264 may respond a few milliseconds faster. This version does not check which codecs your TV decodes: if a stream does not start, choose another."
+            }
+            Self::Hdr => {
+                "Streams HDR10 when the game and your membership support it, and needs H.265 (turning it on selects it). Experimental on this TV."
+            }
+            Self::Player => {
+                "Starfish is the TV's media player. NDL feeds the decoder directly and may respond faster, but plays only H.264 without HDR (choosing it selects H.264). Experimental."
+            }
+            Self::XboxResolution => {
+                "Xbox Cloud Gaming supports 720p and 1080p in this app. The requested resolution and TV decoder output are changed together."
+            }
+            Self::XboxFrameRate => {
+                "Xbox Cloud Gaming supports up to 60 fps here. Changes apply when the next Xbox game starts."
+            }
         }
     }
 }
@@ -2216,7 +3452,12 @@ const SETTINGS_TOP: f32 = 200.0;
 const SETTINGS_W: f32 = 1100.0;
 
 fn settings_row_rect(index: usize) -> Rect {
-    Rect::new(MARGIN, SETTINGS_TOP + index as f32 * 100.0, SETTINGS_W, 84.0)
+    Rect::new(
+        MARGIN,
+        SETTINGS_TOP + index as f32 * 100.0,
+        SETTINGS_W,
+        84.0,
+    )
 }
 
 fn settings_value_x(row: Rect) -> f32 {
@@ -2233,7 +3474,11 @@ fn settings_arrow_rects(index: usize) -> (Rect, Rect) {
 
 impl App {
     fn setting_rows(&self) -> &'static [SettingRow] {
-        if self.settings_xbox { &SettingRow::XBOX } else { &SettingRow::GFN }
+        if self.settings_xbox {
+            &SettingRow::XBOX
+        } else {
+            &SettingRow::GFN
+        }
     }
 
     fn setting_value(&self, row: SettingRow) -> String {
@@ -2242,7 +3487,10 @@ impl App {
                 SettingRow::XboxResolution => settings::XBOX_RESOLUTIONS
                     .iter()
                     .find(|(value, _)| *value == self.xbox_stream_settings.resolution)
-                    .map_or_else(|| self.xbox_stream_settings.resolution.clone(), |(_, label)| (*label).to_owned()),
+                    .map_or_else(
+                        || self.xbox_stream_settings.resolution.clone(),
+                        |(_, label)| (*label).to_owned(),
+                    ),
                 SettingRow::XboxFrameRate => format!("{} fps", self.xbox_stream_settings.fps),
                 _ => String::new(),
             };
@@ -2272,18 +3520,34 @@ impl App {
     fn change_setting(&mut self, row: SettingRow, forward: bool, wrap: bool) {
         fn next<T: PartialEq + Copy>(choices: &[T], current: T, forward: bool, wrap: bool) -> T {
             let stepped = settings::step(choices, current, forward);
-            if wrap && stepped == current { choices[0] } else { stepped }
+            if wrap && stepped == current {
+                choices[0]
+            } else {
+                stepped
+            }
         }
         if self.settings_xbox {
             match row {
                 SettingRow::XboxResolution => {
-                    let values: Vec<&str> = settings::XBOX_RESOLUTIONS.iter().map(|(value, _)| *value).collect();
-                    self.xbox_stream_settings.resolution =
-                        next(&values, self.xbox_stream_settings.resolution.as_str(), forward, wrap).to_owned();
+                    let values: Vec<&str> = settings::XBOX_RESOLUTIONS
+                        .iter()
+                        .map(|(value, _)| *value)
+                        .collect();
+                    self.xbox_stream_settings.resolution = next(
+                        &values,
+                        self.xbox_stream_settings.resolution.as_str(),
+                        forward,
+                        wrap,
+                    )
+                    .to_owned();
                 }
                 SettingRow::XboxFrameRate => {
-                    self.xbox_stream_settings.fps =
-                        next(&settings::XBOX_FRAME_RATES, self.xbox_stream_settings.fps, forward, wrap);
+                    self.xbox_stream_settings.fps = next(
+                        &settings::XBOX_FRAME_RATES,
+                        self.xbox_stream_settings.fps,
+                        forward,
+                        wrap,
+                    );
                 }
                 _ => return,
             }
@@ -2299,7 +3563,9 @@ impl App {
                 s.resolution = next(&values, s.resolution.as_str(), forward, wrap).to_owned();
             }
             SettingRow::FrameRate => s.fps = next(&settings::FRAME_RATES, s.fps, forward, wrap),
-            SettingRow::Bitrate => s.max_bitrate_mbps = next(&settings::BITRATES, s.max_bitrate_mbps, forward, wrap),
+            SettingRow::Bitrate => {
+                s.max_bitrate_mbps = next(&settings::BITRATES, s.max_bitrate_mbps, forward, wrap)
+            }
             SettingRow::Codec => {
                 let values: Vec<&str> = settings::CODECS.iter().map(|(v, _)| *v).collect();
                 s.codec = next(&values, s.codec.as_str(), forward, wrap).to_owned();
@@ -2339,7 +3605,13 @@ impl App {
             Nav::Left => self.change_setting(row, false, false),
             Nav::Right => self.change_setting(row, true, false),
             Nav::Select => self.change_setting(row, true, true),
-            Nav::Back => self.screen = if self.settings_xbox { Screen::Xbox } else { Screen::Library },
+            Nav::Back => {
+                self.screen = if self.settings_xbox {
+                    Screen::Xbox
+                } else {
+                    Screen::Library
+                }
+            }
         }
     }
 
@@ -2347,37 +3619,125 @@ impl App {
         let rows = self.setting_rows();
         let focus = self.settings_focus.min(rows.len() - 1);
         let values: Vec<String> = rows.iter().map(|&row| self.setting_value(row)).collect();
+        let accent = if self.settings_xbox {
+            XBOX_ACCENT
+        } else {
+            ACCENT
+        };
         let p = &mut self.painter;
-        p.text(window, if self.settings_xbox { "Xbox Cloud Gaming settings" } else { "GeForce NOW settings" }, MARGIN, 64.0, 48.0, TEXT, true, Align::Left);
+        p.text(
+            window,
+            if self.settings_xbox {
+                "Xbox Cloud Gaming settings"
+            } else {
+                "GeForce NOW settings"
+            },
+            MARGIN,
+            64.0,
+            48.0,
+            TEXT,
+            true,
+            Align::Left,
+        );
         footer(p, window, "Left/Right  Change     Back  Done");
         for (index, (row, value)) in rows.iter().zip(&values).enumerate() {
             let rect = settings_row_rect(index);
             let focused = index == focus;
             if focused {
-                p.halo(window, rect, 14.0, 4.0, ACCENT);
+                p.halo(window, rect, 14.0, 4.0, accent);
             }
             p.round_rect(window, rect, 14.0, if focused { BUTTON } else { PANEL });
-            p.text(window, row.label(), rect.x + 32.0, rect.y + 24.0, 30.0, TEXT, true, Align::Left);
+            p.text(
+                window,
+                row.label(),
+                rect.x + 32.0,
+                rect.y + 24.0,
+                30.0,
+                TEXT,
+                true,
+                Align::Left,
+            );
             let value_x = settings_value_x(rect);
             if focused {
-                p.text(window, "‹", value_x - 150.0, rect.y + 20.0, 34.0, ACCENT, true, Align::Center);
-                p.text(window, "›", value_x + 150.0, rect.y + 20.0, 34.0, ACCENT, true, Align::Center);
+                p.text(
+                    window,
+                    "‹",
+                    value_x - 150.0,
+                    rect.y + 20.0,
+                    34.0,
+                    accent,
+                    true,
+                    Align::Center,
+                );
+                p.text(
+                    window,
+                    "›",
+                    value_x + 150.0,
+                    rect.y + 20.0,
+                    34.0,
+                    accent,
+                    true,
+                    Align::Center,
+                );
             }
-            p.text(window, value, value_x, rect.y + 24.0, 30.0, if focused { TEXT } else { DIM }, true, Align::Center);
+            p.text(
+                window,
+                value,
+                value_x,
+                rect.y + 24.0,
+                30.0,
+                if focused { TEXT } else { DIM },
+                true,
+                Align::Center,
+            );
         }
         let help_y = settings_row_rect(rows.len()).y + 20.0;
-        let used = p.paragraph(window, rows[focus].help(), Rect::new(MARGIN, help_y, SETTINGS_W, 200.0), 28.0, DIM, Align::Left);
+        let used = p.paragraph(
+            window,
+            rows[focus].help(),
+            Rect::new(MARGIN, help_y, SETTINGS_W, 200.0),
+            28.0,
+            DIM,
+            Align::Left,
+        );
         let apply_text = if self.settings_xbox {
             "Xbox uses H.264 and the NDL player; HDR and other GFN-only controls are not available."
         } else {
             "Changes apply to the next GeForce NOW game you start."
         };
-        p.text(window, apply_text, MARGIN, help_y + used + 30.0, 28.0, TEXT, false, Align::Left);
+        p.text(
+            window,
+            apply_text,
+            MARGIN,
+            help_y + used + 30.0,
+            28.0,
+            TEXT,
+            false,
+            Align::Left,
+        );
         let version = update::version_text();
-        p.text(window, &version, MARGIN, 1020.0, 26.0, DIM, false, Align::Left);
+        p.text(
+            window,
+            &version,
+            MARGIN,
+            1020.0,
+            26.0,
+            DIM,
+            false,
+            Align::Left,
+        );
         if let Some(newest) = self.releases.first() {
             let x = MARGIN + p.text_width(&version, 26.0, false);
-            p.text(window, &format!("  ·  {} is available", newest.version), x, 1020.0, 26.0, ACCENT, false, Align::Left);
+            p.text(
+                window,
+                &format!("  ·  {} is available", newest.version),
+                x,
+                1020.0,
+                26.0,
+                accent,
+                false,
+                Align::Left,
+            );
         }
     }
 }
@@ -2394,10 +3754,18 @@ struct MenuLayout {
 fn conflict_menu(running: &str, wanted: &str) -> Menu {
     Menu::new(
         "A session is already running",
-        format!("{running} is still running on your account. Pick up where you left off, or end it and play {wanted}."),
+        format!(
+            "{running} is still running on your account. Pick up where you left off, or end it and play {wanted}."
+        ),
         vec![
-            (format!("Resume {running}"), Action::Takeover(Takeover::Resume)),
-            (format!("End it and play {wanted}"), Action::Takeover(Takeover::Replace)),
+            (
+                format!("Resume {running}"),
+                Action::Takeover(Takeover::Resume),
+            ),
+            (
+                format!("End it and play {wanted}"),
+                Action::Takeover(Takeover::Replace),
+            ),
             ("Cancel".into(), Action::Takeover(Takeover::Cancel)),
         ],
         Action::Takeover(Takeover::Cancel),
@@ -2405,11 +3773,20 @@ fn conflict_menu(running: &str, wanted: &str) -> Menu {
 }
 
 fn sign_out_menu(user: &str) -> Menu {
-    let who = if user.is_empty() { String::new() } else { format!("You're signed in as {user}. ") };
+    let who = if user.is_empty() {
+        String::new()
+    } else {
+        format!("You're signed in as {user}. ")
+    };
     Menu::new(
         "Sign out?",
-        format!("{who}To play again, you'll sign in with a code on your phone, with this or another account."),
-        vec![("Sign out".into(), Action::SignOut), ("Cancel".into(), Action::CloseMenu)],
+        format!(
+            "{who}To play again, you'll sign in with a code on your phone, with this or another account."
+        ),
+        vec![
+            ("Sign out".into(), Action::SignOut),
+            ("Cancel".into(), Action::CloseMenu),
+        ],
         Action::CloseMenu,
     )
 }
@@ -2418,7 +3795,10 @@ fn exit_menu() -> Menu {
     Menu::new(
         "Exit GeForce NOW?",
         "",
-        vec![("Exit".into(), Action::Exit), ("Cancel".into(), Action::CloseMenu)],
+        vec![
+            ("Exit".into(), Action::Exit),
+            ("Cancel".into(), Action::CloseMenu),
+        ],
         Action::CloseMenu,
     )
 }
@@ -2446,7 +3826,10 @@ mod tests {
 }
 
 /// The statistics panel's rows: label, value, and whether the value is worth a warning colour.
-fn stats_rows(profile: Option<&Profile>, stats: Option<&Stats>) -> Vec<(&'static str, String, bool)> {
+fn stats_rows(
+    profile: Option<&Profile>,
+    stats: Option<&Stats>,
+) -> Vec<(&'static str, String, bool)> {
     fn number(value: Option<f64>, decimals: usize, unit: &str) -> String {
         value.map_or_else(|| "–".to_owned(), |v| format!("{v:.decimals$} {unit}"))
     }
@@ -2464,7 +3847,10 @@ fn stats_rows(profile: Option<&Profile>, stats: Option<&Stats>) -> Vec<(&'static
             stream.push_str(" · HDR");
         }
         rows.push(("Stream", stream, false));
-        let server = [profile.server.as_str(), profile.gpu.as_str()].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>();
+        let server = [profile.server.as_str(), profile.gpu.as_str()]
+            .into_iter()
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>();
         if !server.is_empty() {
             rows.push(("Server", server.join(" · "), false));
         }
@@ -2472,26 +3858,63 @@ fn stats_rows(profile: Option<&Profile>, stats: Option<&Stats>) -> Vec<(&'static
     rows.push(("Frame rate", number(stats.fps, 1, "fps"), false));
     let mut bitrate = number(stats.bitrate_mbps, 1, "Mbps");
     if let (Some(_), Some(max)) = (stats.bitrate_mbps, profile.and_then(|p| p.max_bitrate_mbps)) {
-        bitrate = format!("{} / {max:.0} Mbps", number(stats.bitrate_mbps, 1, "").trim_end());
+        bitrate = format!(
+            "{} / {max:.0} Mbps",
+            number(stats.bitrate_mbps, 1, "").trim_end()
+        );
     }
     rows.push(("Bitrate", bitrate, false));
-    rows.push(("Ping", number(stats.ping_ms, 0, "ms"), stats.ping_ms.is_some_and(|ms| ms > 50.0)));
-    rows.push(("Jitter", number(stats.jitter_ms, 1, "ms"), stats.jitter_ms.is_some_and(|ms| ms > 10.0)));
-    rows.push(("Packet loss", number(stats.loss_percent, 1, "%"), stats.loss_percent.is_some_and(|p| p >= 1.0)));
+    rows.push((
+        "Ping",
+        number(stats.ping_ms, 0, "ms"),
+        stats.ping_ms.is_some_and(|ms| ms > 50.0),
+    ));
+    rows.push((
+        "Jitter",
+        number(stats.jitter_ms, 1, "ms"),
+        stats.jitter_ms.is_some_and(|ms| ms > 10.0),
+    ));
+    rows.push((
+        "Packet loss",
+        number(stats.loss_percent, 1, "%"),
+        stats.loss_percent.is_some_and(|p| p >= 1.0),
+    ));
     rows.push(("Decode", number(stats.decode_ms, 1, "ms"), false));
     if TV || stats.display_lag_ms.is_some() {
         let lag = stats.display_lag_ms.map(|ms| ms as f64);
-        rows.push(("Display lag", number(lag, 0, "ms"), lag.is_some_and(|ms| ms > 100.0)));
+        rows.push((
+            "Display lag",
+            number(lag, 0, "ms"),
+            lag.is_some_and(|ms| ms > 100.0),
+        ));
     }
     rows
 }
 
 fn brand(p: &mut Painter, window: &mut Window) {
-    p.text(window, "GeForce NOW", MARGIN, 64.0, 48.0, TEXT, true, Align::Left);
+    p.text(
+        window,
+        "GeForce NOW",
+        MARGIN,
+        64.0,
+        48.0,
+        TEXT,
+        true,
+        Align::Left,
+    );
 }
 
 fn footer(p: &mut Painter, window: &mut Window, text: &str) {
-    p.text(window, text, CANVAS_W - MARGIN, 1020.0, 26.0, DIM, false, Align::Right);
+    p.text(
+        window,
+        text,
+        CANVAS_W - MARGIN,
+        1020.0,
+        26.0,
+        DIM,
+        false,
+        Align::Right,
+    );
 }
 
 /// Eight dots chasing round a circle.
@@ -2502,6 +3925,11 @@ fn spinner(p: &mut Painter, window: &mut Window, cx: f32, cy: f32, t: f32) {
         let age = (head + 8 - i % 8) % 8;
         let alpha = (255 - age * 28) as u8;
         let (x, y) = (cx + 30.0 * angle.cos(), cy + 30.0 * angle.sin());
-        p.round_rect(window, Rect::new(x - 6.0, y - 6.0, 12.0, 12.0), 6.0, [ACCENT[0], ACCENT[1], ACCENT[2], alpha]);
+        p.round_rect(
+            window,
+            Rect::new(x - 6.0, y - 6.0, 12.0, 12.0),
+            6.0,
+            [ACCENT[0], ACCENT[1], ACCENT[2], alpha],
+        );
     }
 }

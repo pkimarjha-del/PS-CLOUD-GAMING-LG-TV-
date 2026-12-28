@@ -14,7 +14,8 @@ const MAX_OUTPUT_BACKLOG_MS: u32 = 120;
 /// Silence queued ahead of the first packet and after the device ran dry, so ordinary network
 /// jitter between 20 ms packets is absorbed instead of heard as a gap per late packet.
 const CUSHION_MS: u32 = 40;
-const CUSHION: [i16; (SAMPLE_RATE * CUSHION_MS / 1000) as usize * 2] = [0; (SAMPLE_RATE * CUSHION_MS / 1000) as usize * 2];
+const CUSHION: [i16; (SAMPLE_RATE * CUSHION_MS / 1000) as usize * 2] =
+    [0; (SAMPLE_RATE * CUSHION_MS / 1000) as usize * 2];
 const MAX_FRAME_SAMPLES_PER_CHANNEL: usize = 5_760;
 
 #[derive(Default)]
@@ -32,11 +33,16 @@ struct Shared {
 
 impl Shared {
     fn lock(&self) -> std::sync::MutexGuard<'_, State> {
-        self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+        self.state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     fn dropped(&self, count: usize) {
-        let _ = self.feedback.send(MediaFeedback::QueueDropped { media: "audio", count });
+        let _ = self.feedback.send(MediaFeedback::QueueDropped {
+            media: "audio",
+            count,
+        });
     }
 }
 
@@ -47,13 +53,20 @@ pub struct AudioPipeline {
 
 impl AudioPipeline {
     pub fn start(output: Arc<AudioOut>, feedback: Sender<MediaFeedback>) -> Self {
-        let shared = Arc::new(Shared { state: Mutex::default(), wake: Condvar::new(), feedback });
+        let shared = Arc::new(Shared {
+            state: Mutex::default(),
+            wake: Condvar::new(),
+            feedback,
+        });
         let worker_shared = Arc::clone(&shared);
         let worker = std::thread::Builder::new()
             .name("gfn-audio".into())
             .spawn(move || run(&worker_shared, &output))
             .ok();
-        Self { shared, worker: Mutex::new(worker) }
+        Self {
+            shared,
+            worker: Mutex::new(worker),
+        }
     }
 
     pub fn push(&self, packet: EncodedFrame) -> PushOutcome {
@@ -87,7 +100,11 @@ impl AudioPipeline {
     pub fn stop(&self) {
         self.shared.lock().stopped = true;
         self.shared.wake.notify_all();
-        let worker = self.worker.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take();
+        let worker = self
+            .worker
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
         if let Some(worker) = worker {
             let _ = worker.join();
         }
@@ -113,10 +130,15 @@ fn run(shared: &Shared, output: &AudioOut) {
                 if let Some(packet) = state.packets.pop_front() {
                     break packet;
                 }
-                state = shared.wake.wait(state).unwrap_or_else(std::sync::PoisonError::into_inner);
+                state = shared
+                    .wake
+                    .wait(state)
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
             }
         };
-        let MediaCodec::Opus { channels } = packet.codec else { continue };
+        let MediaCodec::Opus { channels } = packet.codec else {
+            continue;
+        };
         if decoder.as_ref().is_none_or(|(c, _)| *c != channels) {
             let layout = match channels {
                 1 => opus::Channels::Mono,
@@ -141,7 +163,9 @@ fn run(shared: &Shared, output: &AudioOut) {
                 }
             }
         }
-        let Some((channels, opus)) = decoder.as_mut() else { continue };
+        let Some((channels, opus)) = decoder.as_mut() else {
+            continue;
+        };
         match opus.decode(&packet.data, &mut pcm, false) {
             Ok(samples_per_channel) => {
                 consecutive_errors = 0;
@@ -156,7 +180,10 @@ fn run(shared: &Shared, output: &AudioOut) {
                     let _ = output.queue(&CUSHION);
                 }
                 if last_report.elapsed() >= std::time::Duration::from_secs(10) {
-                    eprintln!("audio: underruns={underruns} backlog-drops={backlog_drops} queued={}ms", output.queued_ms());
+                    eprintln!(
+                        "audio: underruns={underruns} backlog-drops={backlog_drops} queued={}ms",
+                        output.queued_ms()
+                    );
                     last_report = std::time::Instant::now();
                 }
                 let samples = samples_per_channel * usize::from(*channels);

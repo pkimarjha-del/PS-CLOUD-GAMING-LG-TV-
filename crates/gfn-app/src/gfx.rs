@@ -29,7 +29,12 @@ impl Rect {
     }
 
     pub fn inset(&self, by: f32) -> Self {
-        Self::new(self.x + by, self.y + by, self.w - 2.0 * by, self.h - 2.0 * by)
+        Self::new(
+            self.x + by,
+            self.y + by,
+            self.w - 2.0 * by,
+            self.h - 2.0 * by,
+        )
     }
 }
 
@@ -48,7 +53,8 @@ pub struct Fonts {
 impl Fonts {
     pub fn load() -> Result<Self, String> {
         let load = |bytes: &[u8]| {
-            fontdue::Font::from_bytes(bytes, fontdue::FontSettings::default()).map_err(|e| format!("font: {e}"))
+            fontdue::Font::from_bytes(bytes, fontdue::FontSettings::default())
+                .map_err(|e| format!("font: {e}"))
         };
         Ok(Self {
             regular: load(include_bytes!("../../../assets/fonts/Inter-Regular.ttf"))?,
@@ -121,7 +127,9 @@ struct Cached {
 
 impl Cached {
     fn bytes(&self) -> usize {
-        self.texture.as_ref().map_or(0, |t| t.width as usize * t.height as usize * 4)
+        self.texture
+            .as_ref()
+            .map_or(0, |t| t.width as usize * t.height as usize * 4)
     }
 }
 
@@ -172,14 +180,27 @@ pub enum Fade {
 
 impl Painter {
     pub fn new(fonts: Fonts) -> Self {
-        Self { fonts, scale: 1.0, offset: (0.0, 0.0), frame: 0, text: HashMap::new(), text_bytes: 0, discs: HashMap::new(), fades: HashMap::new(), icons: HashMap::new() }
+        Self {
+            fonts,
+            scale: 1.0,
+            offset: (0.0, 0.0),
+            frame: 0,
+            text: HashMap::new(),
+            text_bytes: 0,
+            discs: HashMap::new(),
+            fades: HashMap::new(),
+            icons: HashMap::new(),
+        }
     }
 
     /// Call before drawing a frame: picks up the current output size and evicts stale text.
     pub fn begin(&mut self, window: &Window) {
         let (w, h) = window.output_size();
         self.scale = (w as f32 / CANVAS_W).min(h as f32 / CANVAS_H).max(0.01);
-        self.offset = ((w as f32 - CANVAS_W * self.scale) / 2.0, (h as f32 - CANVAS_H * self.scale) / 2.0);
+        self.offset = (
+            (w as f32 - CANVAS_W * self.scale) / 2.0,
+            (h as f32 - CANVAS_H * self.scale) / 2.0,
+        );
         self.frame += 1;
         if self.text_bytes > TEXT_BUDGET_BYTES {
             self.evict_text();
@@ -189,8 +210,11 @@ impl Painter {
     /// Drops the least recently drawn lines until the cache is back to half its budget; lines
     /// drawn in the last frame stay.
     fn evict_text(&mut self) {
-        let mut by_age: Vec<(u64, usize)> =
-            self.text.values().flat_map(|lines| lines.values().map(|c| (c.used, c.bytes()))).collect();
+        let mut by_age: Vec<(u64, usize)> = self
+            .text
+            .values()
+            .flat_map(|lines| lines.values().map(|c| (c.used, c.bytes())))
+            .collect();
         by_age.sort_unstable();
         let (mut bytes, mut cutoff) = (self.text_bytes, 0);
         for (used, size) in by_age {
@@ -204,7 +228,11 @@ impl Painter {
             lines.retain(|_, cached| cached.used >= cutoff);
         }
         self.text.retain(|_, lines| !lines.is_empty());
-        self.text_bytes = self.text.values().flat_map(|lines| lines.values().map(Cached::bytes)).sum();
+        self.text_bytes = self
+            .text
+            .values()
+            .flat_map(|lines| lines.values().map(Cached::bytes))
+            .sum();
     }
 
     /// Output pixels per canvas unit.
@@ -216,8 +244,15 @@ impl Painter {
     pub fn to_canvas(&self, window: &Window, x: i32, y: i32) -> (f32, f32) {
         let (win_w, _) = window.size();
         let (out_w, _) = window.output_size();
-        let density = if win_w == 0 { 1.0 } else { out_w as f32 / win_w as f32 };
-        ((x as f32 * density - self.offset.0) / self.scale, (y as f32 * density - self.offset.1) / self.scale)
+        let density = if win_w == 0 {
+            1.0
+        } else {
+            out_w as f32 / win_w as f32
+        };
+        (
+            (x as f32 * density - self.offset.0) / self.scale,
+            (y as f32 * density - self.offset.1) / self.scale,
+        )
     }
 
     pub fn area(&self, r: Rect) -> Area {
@@ -235,7 +270,9 @@ impl Painter {
     /// A rectangle with corners of `radius` canvas units; translucent colours do not overlap.
     pub fn round_rect(&mut self, window: &mut Window, r: Rect, radius: f32, color: Rgba) {
         let a = self.area(r);
-        let radius = ((radius * self.scale).round() as i32).min(a.w / 2).min(a.h / 2);
+        let radius = ((radius * self.scale).round() as i32)
+            .min(a.w / 2)
+            .min(a.h / 2);
         if radius < 1 {
             window.fill(a, color);
             return;
@@ -249,7 +286,10 @@ impl Painter {
             (Area::new(0, 0, d, d), Area::new(a.x, a.y, d, d)),
             (Area::new(d, 0, d, d), Area::new(a.x + a.w - d, a.y, d, d)),
             (Area::new(0, d, d, d), Area::new(a.x, a.y + a.h - d, d, d)),
-            (Area::new(d, d, d, d), Area::new(a.x + a.w - d, a.y + a.h - d, d, d)),
+            (
+                Area::new(d, d, d, d),
+                Area::new(a.x + a.w - d, a.y + a.h - d, d, d),
+            ),
         ];
         for (source, dest) in corners {
             window.draw(disc, Some(source), dest, color);
@@ -261,13 +301,20 @@ impl Painter {
 
     /// A `width`-unit ring around `r`, for something opaque with `radius` corners drawn over `r`.
     pub fn halo(&mut self, window: &mut Window, r: Rect, radius: f32, width: f32, color: Rgba) {
-        let outer = Rect::new(r.x - width, r.y - width, r.w + 2.0 * width, r.h + 2.0 * width);
+        let outer = Rect::new(
+            r.x - width,
+            r.y - width,
+            r.w + 2.0 * width,
+            r.h + 2.0 * width,
+        );
         self.round_rect(window, outer, radius + width, color);
     }
 
     fn disc(&mut self, window: &mut Window, radius: u32) -> Option<&Texture> {
         if !self.discs.contains_key(&radius) {
-            let texture = window.texture(radius * 2, radius * 2, &disc_pixels(radius)).ok()?;
+            let texture = window
+                .texture(radius * 2, radius * 2, &disc_pixels(radius))
+                .ok()?;
             self.discs.insert(radius, texture);
         }
         self.discs.get(&radius)
@@ -290,7 +337,15 @@ impl Painter {
     }
 
     /// `icon` in `color`, `size` units square and centred on (`cx`, `cy`).
-    pub fn icon(&mut self, window: &mut Window, icon: Icon, cx: f32, cy: f32, size: f32, color: Rgba) {
+    pub fn icon(
+        &mut self,
+        window: &mut Window,
+        icon: Icon,
+        cx: f32,
+        cy: f32,
+        size: f32,
+        color: Rgba,
+    ) {
         let area = self.area(Rect::new(cx - size / 2.0, cy - size / 2.0, size, size));
         let pixels = area.w.max(1) as u32;
         let texture = self.icons.entry((icon, pixels)).or_insert_with(|| {
@@ -317,7 +372,10 @@ impl Painter {
             return text.to_owned();
         }
         let shortened = |chars: usize| {
-            let end = text.char_indices().nth(chars).map_or(text.len(), |(i, _)| i);
+            let end = text
+                .char_indices()
+                .nth(chars)
+                .map_or(text.len(), |(i, _)| i);
             text[..end].trim_end().to_owned() + "…"
         };
         // Widths grow with the prefix, so the longest prefix that fits is found by bisection
@@ -332,11 +390,25 @@ impl Painter {
             }
         }
         let best = shortened(fits);
-        if fits == 0 && self.text_width(&best, size, bold) > max_width { String::new() } else { best }
+        if fits == 0 && self.text_width(&best, size, bold) > max_width {
+            String::new()
+        } else {
+            best
+        }
     }
 
     /// One line of text whose box (ascent to descent) starts at canvas `y`.
-    pub fn text(&mut self, window: &mut Window, text: &str, x: f32, y: f32, size: f32, color: Rgba, bold: bool, align: Align) {
+    pub fn text(
+        &mut self,
+        window: &mut Window,
+        text: &str,
+        x: f32,
+        y: f32,
+        size: f32,
+        color: Rgba,
+        bold: bool,
+        align: Align,
+    ) {
         if text.is_empty() {
             return;
         }
@@ -345,27 +417,52 @@ impl Painter {
         let (scale, offset) = (self.scale, self.offset);
         let lines = self.text.entry((px, bold)).or_default();
         if !lines.contains_key(text) {
-            let texture =
-                self.fonts.rasterize(text, px as f32, bold).and_then(|(w, h, pixels)| window.texture(w, h, &pixels).ok());
-            let cached = Cached { texture, used: frame };
+            let texture = self
+                .fonts
+                .rasterize(text, px as f32, bold)
+                .and_then(|(w, h, pixels)| window.texture(w, h, &pixels).ok());
+            let cached = Cached {
+                texture,
+                used: frame,
+            };
             self.text_bytes += cached.bytes();
             lines.insert(text.to_owned(), cached);
         }
         let cached = lines.get_mut(text).expect("inserted above");
         cached.used = frame;
-        let Some(texture) = cached.texture.as_ref() else { return };
+        let Some(texture) = cached.texture.as_ref() else {
+            return;
+        };
         let width = texture.width as f32 / scale;
         let left = match align {
             Align::Left => x,
             Align::Center => x - width / 2.0,
             Align::Right => x - width,
         };
-        let a = Area::new((offset.0 + left * scale).round() as i32, (offset.1 + y * scale).round() as i32, 0, 0);
-        window.draw(texture, None, Area::new(a.x, a.y, texture.width as i32, texture.height as i32), color);
+        let a = Area::new(
+            (offset.0 + left * scale).round() as i32,
+            (offset.1 + y * scale).round() as i32,
+            0,
+            0,
+        );
+        window.draw(
+            texture,
+            None,
+            Area::new(a.x, a.y, texture.width as i32, texture.height as i32),
+            color,
+        );
     }
 
     /// Word-wrapped text; returns the height used in canvas units.
-    pub fn paragraph(&mut self, window: &mut Window, text: &str, r: Rect, size: f32, color: Rgba, align: Align) -> f32 {
+    pub fn paragraph(
+        &mut self,
+        window: &mut Window,
+        text: &str,
+        r: Rect,
+        size: f32,
+        color: Rgba,
+        align: Align,
+    ) -> f32 {
         let line_height = size * 1.4;
         let mut y = r.y;
         for line in self.wrap(text, size, r.w) {
@@ -391,7 +488,11 @@ impl Painter {
         for paragraph in text.split('\n') {
             let mut line = String::new();
             for word in paragraph.split_whitespace() {
-                let candidate = if line.is_empty() { word.to_owned() } else { format!("{line} {word}") };
+                let candidate = if line.is_empty() {
+                    word.to_owned()
+                } else {
+                    format!("{line} {word}")
+                };
                 if !line.is_empty() && self.text_width(&candidate, size, false) > width {
                     lines.push(std::mem::replace(&mut line, word.to_owned()));
                 } else {
@@ -420,13 +521,28 @@ fn fade_pixels(rising: bool) -> Vec<u8> {
 /// square.
 fn icon_pixels(svg: &[u8], size: u32) -> Option<Vec<u8>> {
     use resvg::{tiny_skia, usvg};
-    let tree = usvg::Tree::from_data(svg, &usvg::Options::default()).map_err(|error| eprintln!("icon: {error}")).ok()?;
+    let tree = usvg::Tree::from_data(svg, &usvg::Options::default())
+        .map_err(|error| eprintln!("icon: {error}"))
+        .ok()?;
     let mut pixmap = tiny_skia::Pixmap::new(size, size)?;
     let view = tree.size();
     let scale = size as f32 / view.width().max(view.height());
-    let (dx, dy) = ((size as f32 - view.width() * scale) / 2.0, (size as f32 - view.height() * scale) / 2.0);
-    resvg::render(&tree, tiny_skia::Transform::from_row(scale, 0.0, 0.0, scale, dx, dy), &mut pixmap.as_mut());
-    Some(pixmap.pixels().iter().flat_map(|pixel| [255, 255, 255, pixel.alpha()]).collect())
+    let (dx, dy) = (
+        (size as f32 - view.width() * scale) / 2.0,
+        (size as f32 - view.height() * scale) / 2.0,
+    );
+    resvg::render(
+        &tree,
+        tiny_skia::Transform::from_row(scale, 0.0, 0.0, scale, dx, dy),
+        &mut pixmap.as_mut(),
+    );
+    Some(
+        pixmap
+            .pixels()
+            .iter()
+            .flat_map(|pixel| [255, 255, 255, pixel.alpha()])
+            .collect(),
+    )
 }
 
 /// White disc of `radius` pixels with a one-pixel anti-aliased edge.
@@ -462,10 +578,22 @@ mod tests {
         assert_eq!(painter.fit("Short", 26.0, false, 240.0), "Short");
         let title = "The Elder Scrolls V: Skyrim Special Edition";
         let fitted = painter.fit(title, 26.0, true, 240.0);
-        assert!(fitted.ends_with('…') && painter.text_width(&fitted, 26.0, true) <= 240.0, "{fitted}");
+        assert!(
+            fitted.ends_with('…') && painter.text_width(&fitted, 26.0, true) <= 240.0,
+            "{fitted}"
+        );
         let kept = fitted.trim_end_matches('…').chars().count();
-        let next: String = title.chars().take(kept + 1).collect::<String>().trim_end().to_owned() + "…";
-        assert!(painter.text_width(&next, 26.0, true) > 240.0 || next == fitted, "{next}");
+        let next: String = title
+            .chars()
+            .take(kept + 1)
+            .collect::<String>()
+            .trim_end()
+            .to_owned()
+            + "…";
+        assert!(
+            painter.text_width(&next, 26.0, true) > 240.0 || next == fitted,
+            "{next}"
+        );
         assert_eq!(painter.fit(title, 26.0, false, 1.0), "");
     }
 

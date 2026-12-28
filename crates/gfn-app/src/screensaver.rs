@@ -6,9 +6,9 @@
 //! TV went to sleep while someone browsed with a pad; this answers the same requests from our own
 //! record of controller input.
 
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::channel;
-use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
@@ -32,7 +32,11 @@ struct Shared {
 
 impl Activity {
     fn new() -> Self {
-        Self(Arc::new(Shared { start: Instant::now(), last_input: AtomicU64::new(0), streaming: AtomicBool::new(false) }))
+        Self(Arc::new(Shared {
+            start: Instant::now(),
+            last_input: AtomicU64::new(0),
+            streaming: AtomicBool::new(false),
+        }))
     }
 
     pub fn button(&self, pressed: bool) {
@@ -59,7 +63,12 @@ impl Activity {
     fn idle(&self) -> Option<Duration> {
         match self.0.last_input.load(Ordering::Relaxed) {
             0 => None,
-            last => Some(self.0.start.elapsed().saturating_sub(Duration::from_millis(last - 1))),
+            last => Some(
+                self.0
+                    .start
+                    .elapsed()
+                    .saturating_sub(Duration::from_millis(last - 1)),
+            ),
         }
     }
 
@@ -94,7 +103,10 @@ fn run(activity: &Activity, app_id: &str) {
             return;
         }
     };
-    let registration = bus.call(&format!("{SERVICE}/registerScreenSaverRequest"), &json!({ "clientName": app_id, "subscribe": true }));
+    let registration = bus.call(
+        &format!("{SERVICE}/registerScreenSaverRequest"),
+        &json!({ "clientName": app_id, "subscribe": true }),
+    );
     while let Ok(reply) = replies.recv() {
         if reply.payload["returnValue"] == false {
             eprintln!("screensaver: {}", reply.payload);
@@ -107,7 +119,14 @@ fn run(activity: &Activity, app_id: &str) {
             continue;
         }
         if let Some(response) = response(&reply.payload, app_id, activity.keep_awake()) {
-            println!("screensaver: asked; {}", if response["ack"] == true { "allowed" } else { "held off" });
+            println!(
+                "screensaver: asked; {}",
+                if response["ack"] == true {
+                    "allowed"
+                } else {
+                    "held off"
+                }
+            );
             bus.call(&format!("{SERVICE}/responseScreenSaverRequest"), &response);
         }
     }
@@ -148,9 +167,22 @@ mod tests {
 
     #[test]
     fn requests_are_answered_with_their_timestamp() {
-        assert_eq!(response(&json!({ "returnValue": true, "subscribed": true }), "app", true), None);
+        assert_eq!(
+            response(
+                &json!({ "returnValue": true, "subscribed": true }),
+                "app",
+                true
+            ),
+            None
+        );
         let request = json!({ "returnValue": true, "timestamp": "1234", "state": "Active" });
-        assert_eq!(response(&request, "app", true), Some(json!({ "clientName": "app", "timestamp": "1234", "ack": false })));
-        assert_eq!(response(&json!({ "timestamp": 99 }), "app", false), Some(json!({ "clientName": "app", "timestamp": "99", "ack": true })));
+        assert_eq!(
+            response(&request, "app", true),
+            Some(json!({ "clientName": "app", "timestamp": "1234", "ack": false }))
+        );
+        assert_eq!(
+            response(&json!({ "timestamp": 99 }), "app", false),
+            Some(json!({ "clientName": "app", "timestamp": "99", "ack": true }))
+        );
     }
 }

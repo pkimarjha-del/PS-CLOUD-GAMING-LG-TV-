@@ -2,9 +2,9 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::{Receiver, Sender};
-use std::sync::Arc;
 use std::time::Duration;
 
 use gfn_core_client::{CoreClient, CoreEvent, SpawnOptions};
@@ -68,8 +68,14 @@ impl Game {
     /// The store versions the user can pick from: those they own, or every one if GFN marks none
     /// as owned.
     pub fn owned_variants(&self) -> Vec<usize> {
-        let owned: Vec<usize> = (0..self.variants.len()).filter(|&i| self.variants[i].in_library).collect();
-        if owned.is_empty() { (0..self.variants.len()).collect() } else { owned }
+        let owned: Vec<usize> = (0..self.variants.len())
+            .filter(|&i| self.variants[i].in_library)
+            .collect();
+        if owned.is_empty() {
+            (0..self.variants.len()).collect()
+        } else {
+            owned
+        }
     }
 
     /// Launches from this store version from now on; only for this run of the app, GFN's own
@@ -81,15 +87,26 @@ impl Game {
     }
 
     pub fn has_id(&self, id: &str) -> bool {
-        self.variants.iter().any(|v| v.id == id) || self.app_id.as_str() == Some(id) || self.app_id.to_string() == id
+        self.variants.iter().any(|v| v.id == id)
+            || self.app_id.as_str() == Some(id)
+            || self.app_id.to_string() == id
     }
 }
 
 pub enum Progress {
     Starting(String),
-    SignIn { code: String, uri: String, uri_complete: String },
+    SignIn {
+        code: String,
+        uri: String,
+        uri_complete: String,
+    },
     /// A message on `sign_out` signs this account out and starts a new sign-in.
-    SignedIn { core: Arc<CoreClient>, user: String, scope: Value, sign_out: Sender<()> },
+    SignedIn {
+        core: Arc<CoreClient>,
+        user: String,
+        scope: Value,
+        sign_out: Sender<()>,
+    },
     Library(Vec<Game>),
     /// Genre code to display name, once known.
     Genres(HashMap<String, String>),
@@ -102,20 +119,30 @@ pub struct Config {
     pub verbose: bool,
 }
 
-pub fn start(config: Config, art: Receiver<art::Message>, art_tx: Sender<art::Message>, updates: Updates, quit: Arc<AtomicBool>) {
-    let spawned = std::thread::Builder::new().name("gfn-account".into()).spawn({
-        let updates = updates.clone();
-        move || {
-            let send = |progress| {
-                let _ = updates.send(Update::Account(progress));
-            };
-            if let Err(error) = run(&config, art, art_tx, &updates, &quit, &send) {
-                send(Progress::Failed(error));
+pub fn start(
+    config: Config,
+    art: Receiver<art::Message>,
+    art_tx: Sender<art::Message>,
+    updates: Updates,
+    quit: Arc<AtomicBool>,
+) {
+    let spawned = std::thread::Builder::new()
+        .name("gfn-account".into())
+        .spawn({
+            let updates = updates.clone();
+            move || {
+                let send = |progress| {
+                    let _ = updates.send(Update::Account(progress));
+                };
+                if let Err(error) = run(&config, art, art_tx, &updates, &quit, &send) {
+                    send(Progress::Failed(error));
+                }
             }
-        }
-    });
+        });
     if let Err(error) = spawned {
-        let _ = updates.send(Update::Account(Progress::Failed(format!("start-up thread: {error}"))));
+        let _ = updates.send(Update::Account(Progress::Failed(format!(
+            "start-up thread: {error}"
+        ))));
     }
 }
 
@@ -128,7 +155,8 @@ fn run(
     send: &dyn Fn(Progress),
 ) -> Result<(), String> {
     send(Progress::Starting("Starting".into()));
-    std::fs::create_dir_all(&config.data_dir).map_err(|e| format!("{}: {e}", config.data_dir.display()))?;
+    std::fs::create_dir_all(&config.data_dir)
+        .map_err(|e| format!("{}: {e}", config.data_dir.display()))?;
     let (core, events) = CoreClient::spawn(SpawnOptions {
         executable: &config.core,
         data_dir: Some(&config.data_dir),
@@ -141,7 +169,8 @@ fn run(
     art::spawn(Arc::clone(&core), art, updates.clone());
 
     let call = |method: &str, params: Value, secs: u64| {
-        core.request(method, params, Duration::from_secs(secs)).map_err(|e| format!("{method}: {e}"))
+        core.request(method, params, Duration::from_secs(secs))
+            .map_err(|e| format!("{method}: {e}"))
     };
     loop {
         let session = signed_in_session(&call, quit, send)?;
@@ -150,9 +179,17 @@ fn run(
             "userId": session["session"]["user"]["userId"],
             "providerIdpId": session["session"]["provider"]["idpId"],
         });
-        let user = session["session"]["user"]["displayName"].as_str().unwrap_or("").to_owned();
+        let user = session["session"]["user"]["displayName"]
+            .as_str()
+            .unwrap_or("")
+            .to_owned();
         let (sign_out, sign_outs) = std::sync::mpsc::channel();
-        send(Progress::SignedIn { core: Arc::clone(&core), user, scope, sign_out });
+        send(Progress::SignedIn {
+            core: Arc::clone(&core),
+            user,
+            scope,
+            sign_out,
+        });
         send(Progress::Library(library(&call)?));
         // Codes stand in for names until (or unless) these arrive.
         match call("catalog.definitions.get", json!({}), 30) {
@@ -182,7 +219,10 @@ fn forward_events(events: Receiver<CoreEvent>, art: Sender<art::Message>) {
             }
         }
     };
-    if let Err(error) = std::thread::Builder::new().name("gfn-core-events".into()).spawn(forward) {
+    if let Err(error) = std::thread::Builder::new()
+        .name("gfn-core-events".into())
+        .spawn(forward)
+    {
         eprintln!("core event thread: {error}");
     }
 }
@@ -190,12 +230,29 @@ fn forward_events(events: Receiver<CoreEvent>, art: Sender<art::Message>) {
 /// Core diagnostics go to a file: they can carry account identifiers that should not end up in
 /// terminal scrollback.
 fn core_log(data_dir: &Path, echo: bool) -> Result<Box<dyn FnMut(&str) + Send>, String> {
-    use std::io::Write;
+    use std::io::{Seek, SeekFrom, Write};
+    const MAX_LOG_BYTES: u64 = 2 * 1024 * 1024;
     let path = data_dir.join("core.log");
     let mut file = std::fs::File::create(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let path_label = path.display().to_string();
     println!("core diagnostics: {}", path.display());
+    let mut written = 0u64;
     Ok(Box::new(move |line| {
-        let _ = writeln!(file, "{line}");
+        let line_bytes = line.len() as u64 + 1;
+        if written + line_bytes > MAX_LOG_BYTES {
+            if let Err(error) = file
+                .set_len(0)
+                .and_then(|()| file.seek(SeekFrom::Start(0)).map(|_| ()))
+            {
+                eprintln!("core diagnostics {path_label}: {error}");
+                return;
+            }
+            written = 0;
+        }
+        match writeln!(file, "{line}") {
+            Ok(()) => written += line_bytes,
+            Err(error) => eprintln!("core diagnostics {path_label}: {error}"),
+        }
         if echo {
             eprintln!("core: {line}");
         }
@@ -204,7 +261,11 @@ fn core_log(data_dir: &Path, echo: bool) -> Result<Box<dyn FnMut(&str) + Send>, 
 
 type Call<'a> = dyn Fn(&str, Value, u64) -> Result<Value, String> + 'a;
 
-fn signed_in_session(call: &Call<'_>, quit: &AtomicBool, send: &dyn Fn(Progress)) -> Result<Value, String> {
+fn signed_in_session(
+    call: &Call<'_>,
+    quit: &AtomicBool,
+    send: &dyn Fn(Progress),
+) -> Result<Value, String> {
     let current = call("auth.session.get", json!({}), 10)?;
     if !current["session"].is_null() {
         return Ok(current);
@@ -227,15 +288,24 @@ fn signed_in_session(call: &Call<'_>, quit: &AtomicBool, send: &dyn Fn(Progress)
         match poll["status"].as_str() {
             Some("authorized") => break,
             Some("pending" | "slow_down") => {
-                wait = Duration::from_millis(poll["retryAfterMs"].as_u64().unwrap_or(5000).max(1000));
+                wait =
+                    Duration::from_millis(poll["retryAfterMs"].as_u64().unwrap_or(5000).max(1000));
             }
             other => {
-                return Err(format!("Sign-in ended ({}): {}", other.unwrap_or("?"), poll["message"].as_str().unwrap_or("")));
+                return Err(format!(
+                    "Sign-in ended ({}): {}",
+                    other.unwrap_or("?"),
+                    poll["message"].as_str().unwrap_or("")
+                ));
             }
         }
     }
     send(Progress::Starting("Signing in".into()));
-    call("auth.device.complete", json!({"attemptId": attempt_id, "staySignedIn": true}), 30)
+    call(
+        "auth.device.complete",
+        json!({"attemptId": attempt_id, "staySignedIn": true}),
+        30,
+    )
 }
 
 const PAGE: u64 = 100;
@@ -243,7 +313,9 @@ const MAX_GAMES: usize = 1000;
 
 fn library(call: &Call<'_>) -> Result<Vec<Game>, String> {
     // The shell names the traversal; the core binds every continuation page to it.
-    let started = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+    let started = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default();
     let traversal = format!("{}:{}", started.as_millis(), std::process::id());
     let mut games = Vec::new();
     let mut params = json!({"limit": PAGE, "cursor": "", "traversalId": traversal, "catalogRevision": null, "catalogContext": ""});
@@ -268,7 +340,12 @@ fn genre_names(definitions: &Value) -> HashMap<String, String> {
         .as_array()
         .into_iter()
         .flatten()
-        .filter_map(|item| Some((item["genre"].as_str()?.to_owned(), item["label"].as_str()?.to_owned())))
+        .filter_map(|item| {
+            Some((
+                item["genre"].as_str()?.to_owned(),
+                item["label"].as_str()?.to_owned(),
+            ))
+        })
         .collect()
 }
 
@@ -277,9 +354,16 @@ fn game(value: &Value) -> Game {
     let title = text(&value["title"]).unwrap_or_else(|| "Untitled".into());
     Game {
         app_id: value["id"].clone(),
-        art: text(&value["imageUrl"]).or_else(|| text(&value["keyArtUrl"])).or_else(|| text(&value["heroImageUrl"])),
+        art: text(&value["imageUrl"])
+            .or_else(|| text(&value["keyArtUrl"]))
+            .or_else(|| text(&value["heroImageUrl"])),
         is_free: false,
-        genres: value["genres"].as_array().into_iter().flatten().filter_map(text).collect(),
+        genres: value["genres"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(text)
+            .collect(),
         search_text: text(&value["searchText"]).unwrap_or_else(|| title.to_lowercase()),
         title,
         description: text(&value["description"]).map(|d| d.trim().to_owned()),
@@ -289,7 +373,12 @@ fn game(value: &Value) -> Game {
         publisher: text(&value["publisherName"]),
         developer: text(&value["developerName"]),
         hero: text(&value["heroImageUrl"]),
-        screenshots: value["screenshotUrls"].as_array().into_iter().flatten().filter_map(text).collect(),
+        screenshots: value["screenshotUrls"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(text)
+            .collect(),
         variants: value["variants"]
             .as_array()
             .into_iter()
@@ -312,9 +401,14 @@ fn game(value: &Value) -> Game {
 /// PEGI where the game has it (this app's users are mostly in Europe), otherwise the first rating.
 fn rating(ratings: &Value) -> Option<String> {
     let ratings = ratings.as_array()?;
-    let rating = ratings.iter().find(|r| r["system"] == "PEGI").or(ratings.first())?;
+    let rating = ratings
+        .iter()
+        .find(|r| r["system"] == "PEGI")
+        .or(ratings.first())?;
     let (system, category) = (rating["system"].as_str()?, rating["category"].as_str()?);
-    let category = category.strip_prefix(system).map_or(category, |rest| rest.trim_start_matches(['_', ' ']));
+    let category = category
+        .strip_prefix(system)
+        .map_or(category, |rest| rest.trim_start_matches(['_', ' ']));
     Some(format!("{system} {category}"))
 }
 
@@ -332,7 +426,8 @@ mod tests {
         assert!(game.search_text.contains("projekt"));
         assert!(game.hdr());
         assert_eq!(game.variants[0].store, "STEAM");
-        let bare = super::game(&json!({"id": "cms-2", "title": "Portal 2", "variants": [{"id": "620"}]}));
+        let bare =
+            super::game(&json!({"id": "cms-2", "title": "Portal 2", "variants": [{"id": "620"}]}));
         assert_eq!(bare.search_text, "portal 2");
         assert!(!bare.hdr());
     }
@@ -346,9 +441,15 @@ mod tests {
         }));
         assert_eq!(game.description.as_deref(), Some("Night City."));
         assert_eq!(game.rating.as_deref(), Some("PEGI 18"));
-        assert_eq!(game.released.as_deref(), Some("2020-12-10T00:00:00.000000+0000"));
+        assert_eq!(
+            game.released.as_deref(),
+            Some("2020-12-10T00:00:00.000000+0000")
+        );
         assert_eq!(game.screenshots, ["https://img/1", "https://img/2"]);
-        assert_eq!(rating(&json!([{"system": "ESRB", "category": "M"}])).as_deref(), Some("ESRB M"));
+        assert_eq!(
+            rating(&json!([{"system": "ESRB", "category": "M"}])).as_deref(),
+            Some("ESRB M")
+        );
         assert_eq!(rating(&json!([])), None);
     }
 
@@ -366,7 +467,12 @@ mod tests {
 
     #[test]
     fn genre_names_come_from_the_definitions_section() {
-        let names = genre_names(&json!({"genres": {"metadataKind": "genres", "items": [{"genre": "RPG", "label": "Role-Playing"}, {"genre": "X"}]}}));
-        assert_eq!(names, HashMap::from([("RPG".to_owned(), "Role-Playing".to_owned())]));
+        let names = genre_names(
+            &json!({"genres": {"metadataKind": "genres", "items": [{"genre": "RPG", "label": "Role-Playing"}, {"genre": "X"}]}}),
+        );
+        assert_eq!(
+            names,
+            HashMap::from([("RPG".to_owned(), "Role-Playing".to_owned())])
+        );
     }
 }

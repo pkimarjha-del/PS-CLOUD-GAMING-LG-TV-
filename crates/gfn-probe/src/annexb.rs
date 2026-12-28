@@ -34,7 +34,9 @@ fn payload_offset(data: &[u8], range: (usize, usize)) -> usize {
 fn starts_access_unit(codec: VideoCodec, nal: &[u8]) -> bool {
     match codec {
         VideoCodec::H264 => {
-            let Some(&header) = nal.first() else { return false };
+            let Some(&header) = nal.first() else {
+                return false;
+            };
             match header & 0x1f {
                 6..=9 | 14..=18 => true,
                 1 | 5 => nal.get(1).is_some_and(|b| b & 0x80 != 0),
@@ -42,7 +44,9 @@ fn starts_access_unit(codec: VideoCodec, nal: &[u8]) -> bool {
             }
         }
         VideoCodec::H265 => {
-            let Some(&header) = nal.first() else { return false };
+            let Some(&header) = nal.first() else {
+                return false;
+            };
             match (header >> 1) & 0x3f {
                 32..=35 | 39 | 41..=44 | 48..=55 => true,
                 0..=31 => nal.get(2).is_some_and(|b| b & 0x80 != 0),

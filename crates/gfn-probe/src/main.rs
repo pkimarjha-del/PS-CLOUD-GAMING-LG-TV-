@@ -35,7 +35,10 @@ fn main() {
 }
 
 fn flag<'a>(args: &'a [String], name: &str) -> Option<&'a str> {
-    args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).map(String::as_str)
+    args.iter()
+        .position(|a| a == name)
+        .and_then(|i| args.get(i + 1))
+        .map(String::as_str)
 }
 
 fn core_hello(args: &[String]) -> Result<(), String> {
@@ -52,22 +55,39 @@ fn core_hello(args: &[String]) -> Result<(), String> {
     .map_err(|e| e.to_string())?;
     println!("handshake ok in {} ms", started.elapsed().as_millis());
     let session = core
-        .request("auth.session.get", serde_json::json!({}), Duration::from_secs(10))
+        .request(
+            "auth.session.get",
+            serde_json::json!({}),
+            Duration::from_secs(10),
+        )
         .map_err(|e| e.to_string())?;
     let signed_in = session.get("session").is_some_and(|s| !s.is_null());
-    println!("signed_in={signed_in} persistence={}", session.get("persistence").unwrap_or(&serde_json::Value::Null));
+    println!(
+        "signed_in={signed_in} persistence={}",
+        session
+            .get("persistence")
+            .unwrap_or(&serde_json::Value::Null)
+    );
     Ok(())
 }
 
 fn play_file(args: &[String]) -> Result<(), String> {
     let path = args.first().ok_or("missing input file")?;
-    let fps: u32 = flag(args, "--fps").map_or(Ok(60), str::parse).map_err(|_| "bad --fps")?;
-    let loops: u32 = flag(args, "--loops").map_or(Ok(3), str::parse).map_err(|_| "bad --loops")?;
+    let fps: u32 = flag(args, "--fps")
+        .map_or(Ok(60), str::parse)
+        .map_err(|_| "bad --fps")?;
+    let loops: u32 = flag(args, "--loops")
+        .map_or(Ok(3), str::parse)
+        .map_err(|_| "bad --loops")?;
     let app_id = flag(args, "--app-id")
         .map(str::to_owned)
         .or_else(|| std::env::var("APPID").ok())
         .ok_or("no --app-id and APPID is not set")?;
-    let codec = if path.ends_with(".h265") || path.ends_with(".hevc") { VideoCodec::H265 } else { VideoCodec::H264 };
+    let codec = if path.ends_with(".h265") || path.ends_with(".hevc") {
+        VideoCodec::H265
+    } else {
+        VideoCodec::H264
+    };
 
     let data = std::fs::read(path).map_err(|e| format!("{path}: {e}"))?;
     let units = annexb::access_units(codec, &data);
@@ -78,7 +98,11 @@ fn play_file(args: &[String]) -> Result<(), String> {
     let sdl = gfn_sdl::Sdl::init(gfn_sdl::INIT_VIDEO)?;
     let mut window = gfn_sdl::Window::open(&sdl, "gfn-probe", 1920, 1080, true, false)?;
     window.present_transparent();
-    println!("plane={:?} codec={codec:?} units={} fps={fps}", gfn_starfish::video_plane(), units.len());
+    println!(
+        "plane={:?} codec={codec:?} units={} fps={fps}",
+        gfn_starfish::video_plane(),
+        units.len()
+    );
 
     let opened = Instant::now();
     let mut video = StarfishVideo::open(OpenConfig {
@@ -117,7 +141,9 @@ fn play_file(args: &[String]) -> Result<(), String> {
         }
         for event in video.events().try_iter() {
             match event {
-                Event::FrameReady { .. } if first_frame.is_none() => first_frame = Some(start.elapsed()),
+                Event::FrameReady { .. } if first_frame.is_none() => {
+                    first_frame = Some(start.elapsed())
+                }
                 Event::Error { code, message } => eprintln!("pipeline error {code}: {message}"),
                 _ => {}
             }

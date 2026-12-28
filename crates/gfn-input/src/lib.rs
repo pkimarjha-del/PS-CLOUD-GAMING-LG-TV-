@@ -15,7 +15,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gfn_sdl::InputEvent;
-use opennow_streamer_platform_webos::{CapturedInput, CapturedInputQueue, RemoteCursor, RemoteCursorState};
+use opennow_streamer_platform_webos::{
+    CapturedInput, CapturedInputQueue, RemoteCursor, RemoteCursorState,
+};
 use opennow_streamer_protocol::text_input::TextInputError;
 
 use gamepad::Gamepads;
@@ -65,7 +67,11 @@ pub struct InputCapture {
 }
 
 impl InputCapture {
-    pub fn new(queue: Arc<CapturedInputQueue>, cursor: Arc<RemoteCursor>, always_captured: bool) -> Self {
+    pub fn new(
+        queue: Arc<CapturedInputQueue>,
+        cursor: Arc<RemoteCursor>,
+        always_captured: bool,
+    ) -> Self {
         Self {
             queue,
             cursor,
@@ -107,10 +113,12 @@ impl InputCapture {
         }
         match self.cursor.state() {
             RemoteCursorState::Hidden => Pointer::Relative,
-            RemoteCursorState::Predefined(id) => Pointer::Absolute { shape: system_cursor(id) },
-            RemoteCursorState::Unknown | RemoteCursorState::Custom(_) => {
-                Pointer::Absolute { shape: gfn_sdl::SystemCursors::ARROW }
-            }
+            RemoteCursorState::Predefined(id) => Pointer::Absolute {
+                shape: system_cursor(id),
+            },
+            RemoteCursorState::Unknown | RemoteCursorState::Custom(_) => Pointer::Absolute {
+                shape: gfn_sdl::SystemCursors::ARROW,
+            },
         }
     }
 
@@ -156,18 +164,34 @@ impl InputCapture {
     fn type_as_keys(&self, text: &str) {
         for (virtual_key, shift) in text.chars().filter_map(keymap::us_key) {
             if shift {
-                self.queue.push(CapturedInput::Key { virtual_key: VK_LSHIFT, modifiers: 0, pressed: true });
+                self.queue.push(CapturedInput::Key {
+                    virtual_key: VK_LSHIFT,
+                    modifiers: 0,
+                    pressed: true,
+                });
             }
             self.tap(virtual_key, if shift { NVST_SHIFT } else { 0 });
             if shift {
-                self.queue.push(CapturedInput::Key { virtual_key: VK_LSHIFT, modifiers: 0, pressed: false });
+                self.queue.push(CapturedInput::Key {
+                    virtual_key: VK_LSHIFT,
+                    modifiers: 0,
+                    pressed: false,
+                });
             }
         }
     }
 
     fn tap(&self, virtual_key: u16, modifiers: u16) {
-        self.queue.push(CapturedInput::Key { virtual_key, modifiers, pressed: true });
-        self.queue.push(CapturedInput::Key { virtual_key, modifiers, pressed: false });
+        self.queue.push(CapturedInput::Key {
+            virtual_key,
+            modifiers,
+            pressed: true,
+        });
+        self.queue.push(CapturedInput::Key {
+            virtual_key,
+            modifiers,
+            pressed: false,
+        });
     }
 
     /// Call once per main-loop iteration: re-sends controller state the server times out without.
@@ -220,22 +244,40 @@ impl InputCapture {
                     self.captured = false;
                 }
             }
-            InputEvent::Key { scancode, modifiers, pressed, repeat, .. } => self.key(scancode, modifiers, pressed, repeat),
-            InputEvent::MouseMotion { x, y, xrel, yrel } => self.motion(x, y, xrel, yrel, window_size),
+            InputEvent::Key {
+                scancode,
+                modifiers,
+                pressed,
+                repeat,
+                ..
+            } => self.key(scancode, modifiers, pressed, repeat),
+            InputEvent::MouseMotion { x, y, xrel, yrel } => {
+                self.motion(x, y, xrel, yrel, window_size)
+            }
             InputEvent::MouseButton { button, pressed } => self.button(button, pressed),
-            InputEvent::MouseWheel { x, y, flipped } if self.is_captured() && (x != 0 || y != 0) => {
+            InputEvent::MouseWheel { x, y, flipped }
+                if self.is_captured() && (x != 0 || y != 0) =>
+            {
                 let sign = if flipped { -1 } else { 1 };
                 self.queue.push(CapturedInput::MouseWheel {
                     delta_x: clamp_i16(x.saturating_mul(WHEEL_STEP).saturating_mul(sign)),
                     delta_y: clamp_i16(y.saturating_mul(WHEEL_STEP).saturating_mul(sign)),
                 });
             }
-            InputEvent::ControllerButton { instance_id, button, pressed } => {
+            InputEvent::ControllerButton {
+                instance_id,
+                button,
+                pressed,
+            } => {
                 if let Some(input) = self.gamepads.button(instance_id, button, pressed) {
                     self.queue.push(input);
                 }
             }
-            InputEvent::ControllerAxis { instance_id, axis, value } => {
+            InputEvent::ControllerAxis {
+                instance_id,
+                axis,
+                value,
+            } => {
                 if let Some(input) = self.gamepads.axis(instance_id, axis, value) {
                     self.queue.push(input);
                 }
@@ -252,23 +294,35 @@ impl InputCapture {
             }
             if let Some(virtual_key) = self.pressed_keys.remove(&scancode) {
                 let modifiers = keymap::modifiers(scancode, keymod);
-                self.queue.push(CapturedInput::Key { virtual_key, modifiers, pressed: false });
+                self.queue.push(CapturedInput::Key {
+                    virtual_key,
+                    modifiers,
+                    pressed: false,
+                });
             }
             return;
         }
         if repeat || !self.is_captured() {
             return;
         }
-        if (keymap::is_ctrl(scancode) || keymap::is_alt(scancode)) && keymap::has_ctrl_and_alt(keymod) {
+        if (keymap::is_ctrl(scancode) || keymap::is_alt(scancode))
+            && keymap::has_ctrl_and_alt(keymod)
+        {
             self.swallowed.push(scancode);
             self.release_all();
             self.captured = false;
             return;
         }
-        let Some(virtual_key) = keymap::virtual_key(scancode) else { return };
+        let Some(virtual_key) = keymap::virtual_key(scancode) else {
+            return;
+        };
         if self.pressed_keys.insert(scancode, virtual_key).is_none() {
             let modifiers = keymap::modifiers(scancode, keymod);
-            self.queue.push(CapturedInput::Key { virtual_key, modifiers, pressed: true });
+            self.queue.push(CapturedInput::Key {
+                virtual_key,
+                modifiers,
+                pressed: true,
+            });
         }
     }
 
@@ -277,12 +331,16 @@ impl InputCapture {
             Pointer::Free => {}
             Pointer::Relative if self.relative_available => {
                 if xrel != 0 || yrel != 0 {
-                    self.queue.push(CapturedInput::MouseMove { delta_x: clamp_i16(xrel), delta_y: clamp_i16(yrel) });
+                    self.queue.push(CapturedInput::MouseMove {
+                        delta_x: clamp_i16(xrel),
+                        delta_y: clamp_i16(yrel),
+                    });
                 }
             }
             Pointer::Relative | Pointer::Absolute { .. } => {
                 let (stream_w, stream_h) = self.stream_size;
-                let (left, top, width, height) = gfn_sdl::letterbox_rect(stream_w, stream_h, window_size.0, window_size.1);
+                let (left, top, width, height) =
+                    gfn_sdl::letterbox_rect(stream_w, stream_h, window_size.0, window_size.1);
                 let (width, height) = (width.max(1), height.max(1));
                 // The server places the cursor at x/y in stream pixels and ignores the reference
                 // size, so a 1080p window on a 1440p stream reached only the top-left 1920x1080.
@@ -313,21 +371,34 @@ impl InputCapture {
         }
         if pressed && self.is_captured() && self.pressed_buttons & mask == 0 {
             self.pressed_buttons |= mask;
-            self.queue.push(CapturedInput::MouseButton { button, pressed: true });
+            self.queue.push(CapturedInput::MouseButton {
+                button,
+                pressed: true,
+            });
         } else if !pressed && self.pressed_buttons & mask != 0 {
             self.pressed_buttons &= !mask;
-            self.queue.push(CapturedInput::MouseButton { button, pressed: false });
+            self.queue.push(CapturedInput::MouseButton {
+                button,
+                pressed: false,
+            });
         }
     }
 
     /// Leaving capture must not strand a held key or button in the game.
     fn release_all(&mut self) {
         for (_, virtual_key) in self.pressed_keys.drain() {
-            self.queue.push(CapturedInput::Key { virtual_key, modifiers: 0, pressed: false });
+            self.queue.push(CapturedInput::Key {
+                virtual_key,
+                modifiers: 0,
+                pressed: false,
+            });
         }
         for button in 1..=5u8 {
             if self.pressed_buttons & (1 << button) != 0 {
-                self.queue.push(CapturedInput::MouseButton { button, pressed: false });
+                self.queue.push(CapturedInput::MouseButton {
+                    button,
+                    pressed: false,
+                });
             }
         }
         self.pressed_buttons = 0;
@@ -363,7 +434,11 @@ mod tests {
     fn capture(always: bool) -> (InputCapture, Arc<CapturedInputQueue>, Arc<RemoteCursor>) {
         let queue = Arc::new(CapturedInputQueue::default());
         let cursor = Arc::new(RemoteCursor::default());
-        (InputCapture::new(Arc::clone(&queue), Arc::clone(&cursor), always), queue, cursor)
+        (
+            InputCapture::new(Arc::clone(&queue), Arc::clone(&cursor), always),
+            queue,
+            cursor,
+        )
     }
 
     fn drain(queue: &CapturedInputQueue) -> Vec<CapturedInput> {
@@ -371,7 +446,13 @@ mod tests {
     }
 
     fn key(scancode: i32, modifiers: u16, pressed: bool) -> InputEvent {
-        InputEvent::Key { scancode, keycode: 0, modifiers, pressed, repeat: false }
+        InputEvent::Key {
+            scancode,
+            keycode: 0,
+            modifiers,
+            pressed,
+            repeat: false,
+        }
     }
 
     const WINDOW: (u32, u32) = (1280, 720);
@@ -380,18 +461,43 @@ mod tests {
     fn first_click_captures_without_reaching_the_game() {
         let (mut input, queue, _) = capture(false);
         input.handle(key(4, 0, true), WINDOW);
-        input.handle(InputEvent::MouseButton { button: 1, pressed: true }, WINDOW);
-        input.handle(InputEvent::MouseButton { button: 1, pressed: false }, WINDOW);
+        input.handle(
+            InputEvent::MouseButton {
+                button: 1,
+                pressed: true,
+            },
+            WINDOW,
+        );
+        input.handle(
+            InputEvent::MouseButton {
+                button: 1,
+                pressed: false,
+            },
+            WINDOW,
+        );
         assert!(drain(&queue).is_empty());
         input.handle(key(4, 0, true), WINDOW);
-        assert_eq!(drain(&queue), vec![CapturedInput::Key { virtual_key: 0x41, modifiers: 0, pressed: true }]);
+        assert_eq!(
+            drain(&queue),
+            vec![CapturedInput::Key {
+                virtual_key: 0x41,
+                modifiers: 0,
+                pressed: true
+            }]
+        );
     }
 
     #[test]
     fn ctrl_alt_releases_held_input_and_swallows_the_chord() {
         let (mut input, queue, _) = capture(true);
         input.handle(key(26, 0, true), WINDOW); // W held
-        input.handle(InputEvent::MouseButton { button: 3, pressed: true }, WINDOW);
+        input.handle(
+            InputEvent::MouseButton {
+                button: 3,
+                pressed: true,
+            },
+            WINDOW,
+        );
         input.handle(key(224, 0x0040, true), WINDOW); // LCtrl
         input.handle(key(226, 0x0040 | 0x0100, true), WINDOW); // LAlt -> release
         input.handle(key(226, 0x0040, false), WINDOW);
@@ -399,48 +505,133 @@ mod tests {
         input.handle(key(26, 0, false), WINDOW);
         let events = drain(&queue);
         assert!(!input.is_captured());
-        assert!(events.contains(&CapturedInput::Key { virtual_key: 0x57, modifiers: 0, pressed: false }));
-        assert!(events.contains(&CapturedInput::Key { virtual_key: 0xa2, modifiers: 0, pressed: false }));
-        assert!(events.contains(&CapturedInput::MouseButton { button: 3, pressed: false }));
-        assert!(!events.iter().any(|e| matches!(e, CapturedInput::Key { virtual_key: 0xa4, .. })));
-        let key_ups = events.iter().filter(|e| matches!(e, CapturedInput::Key { pressed: false, .. })).count();
+        assert!(events.contains(&CapturedInput::Key {
+            virtual_key: 0x57,
+            modifiers: 0,
+            pressed: false
+        }));
+        assert!(events.contains(&CapturedInput::Key {
+            virtual_key: 0xa2,
+            modifiers: 0,
+            pressed: false
+        }));
+        assert!(events.contains(&CapturedInput::MouseButton {
+            button: 3,
+            pressed: false
+        }));
+        assert!(!events.iter().any(|e| matches!(
+            e,
+            CapturedInput::Key {
+                virtual_key: 0xa4,
+                ..
+            }
+        )));
+        let key_ups = events
+            .iter()
+            .filter(|e| matches!(e, CapturedInput::Key { pressed: false, .. }))
+            .count();
         assert_eq!(key_ups, 2, "{events:?}");
     }
 
     #[test]
     fn release_lets_go_of_keys_and_controllers() {
         let (mut input, queue, _) = capture(false);
-        input.handle(InputEvent::MouseButton { button: 1, pressed: true }, WINDOW); // captures
+        input.handle(
+            InputEvent::MouseButton {
+                button: 1,
+                pressed: true,
+            },
+            WINDOW,
+        ); // captures
         input.controller_connected(7);
         input.handle(key(26, 0, true), WINDOW);
-        input.handle(InputEvent::ControllerButton { instance_id: 7, button: 0, pressed: true }, WINDOW);
+        input.handle(
+            InputEvent::ControllerButton {
+                instance_id: 7,
+                button: 0,
+                pressed: true,
+            },
+            WINDOW,
+        );
         drain(&queue);
         input.release();
         let events = drain(&queue);
         assert!(!input.is_captured());
-        assert!(events.contains(&CapturedInput::Key { virtual_key: 0x57, modifiers: 0, pressed: false }));
-        assert!(events.iter().any(|e| matches!(e, CapturedInput::Gamepad { buttons: 0, .. })), "{events:?}");
+        assert!(events.contains(&CapturedInput::Key {
+            virtual_key: 0x57,
+            modifiers: 0,
+            pressed: false
+        }));
+        assert!(
+            events
+                .iter()
+                .any(|e| matches!(e, CapturedInput::Gamepad { buttons: 0, .. })),
+            "{events:?}"
+        );
     }
 
     #[test]
     fn pointer_mode_follows_the_game_cursor() {
         let (mut input, queue, cursor) = capture(true);
-        input.handle(InputEvent::MouseMotion { x: 640, y: 360, xrel: 3, yrel: -2 }, WINDOW);
+        input.handle(
+            InputEvent::MouseMotion {
+                x: 640,
+                y: 360,
+                xrel: 3,
+                yrel: -2,
+            },
+            WINDOW,
+        );
         assert_eq!(
             drain(&queue),
-            vec![CapturedInput::MouseAbsolute { x: 960, y: 540, width: 1920, height: 1080 }]
+            vec![CapturedInput::MouseAbsolute {
+                x: 960,
+                y: 540,
+                width: 1920,
+                height: 1080
+            }]
         );
         cursor.apply(&[0, 0]);
         assert_eq!(input.pointer(), Pointer::Relative);
-        input.handle(InputEvent::MouseMotion { x: 640, y: 360, xrel: 3, yrel: -2 }, WINDOW);
-        assert_eq!(drain(&queue), vec![CapturedInput::MouseMove { delta_x: 3, delta_y: -2 }]);
+        input.handle(
+            InputEvent::MouseMotion {
+                x: 640,
+                y: 360,
+                xrel: 3,
+                yrel: -2,
+            },
+            WINDOW,
+        );
+        assert_eq!(
+            drain(&queue),
+            vec![CapturedInput::MouseMove {
+                delta_x: 3,
+                delta_y: -2
+            }]
+        );
     }
 
     #[test]
     fn absolute_positions_are_relative_to_the_letterboxed_picture() {
         let (mut input, queue, _) = capture(true);
-        input.handle(InputEvent::MouseMotion { x: 500, y: 0, xrel: 0, yrel: 0 }, (1000, 1000));
-        assert_eq!(drain(&queue), vec![CapturedInput::MouseAbsolute { x: 960, y: 0, width: 1920, height: 1080 }]);
+        input.handle(
+            InputEvent::MouseMotion {
+                x: 500,
+                y: 0,
+                xrel: 0,
+                yrel: 0,
+            },
+            (1000, 1000),
+        );
+        assert_eq!(
+            drain(&queue),
+            vec![CapturedInput::MouseAbsolute {
+                x: 960,
+                y: 0,
+                width: 1920,
+                height: 1080
+            }]
+        );
     }
 
     #[test]
@@ -461,18 +652,66 @@ mod tests {
         input.set_relative_unavailable();
         cursor.apply(&[0, 0]);
         assert_eq!(input.pointer(), Pointer::Relative);
-        input.handle(InputEvent::MouseMotion { x: 0, y: 0, xrel: -5, yrel: -5 }, WINDOW);
-        assert_eq!(drain(&queue), vec![CapturedInput::MouseAbsolute { x: 0, y: 0, width: 1920, height: 1080 }]);
+        input.handle(
+            InputEvent::MouseMotion {
+                x: 0,
+                y: 0,
+                xrel: -5,
+                yrel: -5,
+            },
+            WINDOW,
+        );
+        assert_eq!(
+            drain(&queue),
+            vec![CapturedInput::MouseAbsolute {
+                x: 0,
+                y: 0,
+                width: 1920,
+                height: 1080
+            }]
+        );
     }
 
     #[test]
     fn absolute_positions_cover_a_stream_larger_than_the_window() {
         let (mut input, queue, _) = capture(true);
         input.set_stream_size(2560, 1440);
-        input.handle(InputEvent::MouseMotion { x: 1919, y: 1079, xrel: 0, yrel: 0 }, (1920, 1080));
-        assert_eq!(drain(&queue), vec![CapturedInput::MouseAbsolute { x: 2558, y: 1438, width: 2560, height: 1440 }]);
-        input.handle(InputEvent::MouseMotion { x: 960, y: 540, xrel: 0, yrel: 0 }, (1920, 1080));
-        assert_eq!(drain(&queue), vec![CapturedInput::MouseAbsolute { x: 1280, y: 720, width: 2560, height: 1440 }]);
+        input.handle(
+            InputEvent::MouseMotion {
+                x: 1919,
+                y: 1079,
+                xrel: 0,
+                yrel: 0,
+            },
+            (1920, 1080),
+        );
+        assert_eq!(
+            drain(&queue),
+            vec![CapturedInput::MouseAbsolute {
+                x: 2558,
+                y: 1438,
+                width: 2560,
+                height: 1440
+            }]
+        );
+        input.handle(
+            InputEvent::MouseMotion {
+                x: 960,
+                y: 540,
+                xrel: 0,
+                yrel: 0,
+            },
+            (1920, 1080),
+        );
+        assert_eq!(
+            drain(&queue),
+            vec![CapturedInput::MouseAbsolute {
+                x: 1280,
+                y: 720,
+                width: 2560,
+                height: 1440
+            }]
+        );
     }
 
     fn text_of(input: &CapturedInput) -> Option<&str> {
@@ -501,10 +740,21 @@ mod tests {
         // waits for the slot.
         let sent = drain(&queue);
         assert_eq!(text_of(&sent[0]), Some("c"));
-        assert_eq!(sent[1..], [
-            CapturedInput::Key { virtual_key: 0x08, modifiers: 0, pressed: true },
-            CapturedInput::Key { virtual_key: 0x08, modifiers: 0, pressed: false },
-        ]);
+        assert_eq!(
+            sent[1..],
+            [
+                CapturedInput::Key {
+                    virtual_key: 0x08,
+                    modifiers: 0,
+                    pressed: true
+                },
+                CapturedInput::Key {
+                    virtual_key: 0x08,
+                    modifiers: 0,
+                    pressed: false
+                },
+            ]
+        );
         drop(sent);
         input.tick();
         let sent = drain(&queue);
@@ -519,12 +769,36 @@ mod tests {
         assert_eq!(
             drain(&queue),
             vec![
-                CapturedInput::Key { virtual_key: 0xa0, modifiers: 0, pressed: true },
-                CapturedInput::Key { virtual_key: 0x41, modifiers: 1, pressed: true },
-                CapturedInput::Key { virtual_key: 0x41, modifiers: 1, pressed: false },
-                CapturedInput::Key { virtual_key: 0xa0, modifiers: 0, pressed: false },
-                CapturedInput::Key { virtual_key: 0x31, modifiers: 0, pressed: true },
-                CapturedInput::Key { virtual_key: 0x31, modifiers: 0, pressed: false },
+                CapturedInput::Key {
+                    virtual_key: 0xa0,
+                    modifiers: 0,
+                    pressed: true
+                },
+                CapturedInput::Key {
+                    virtual_key: 0x41,
+                    modifiers: 1,
+                    pressed: true
+                },
+                CapturedInput::Key {
+                    virtual_key: 0x41,
+                    modifiers: 1,
+                    pressed: false
+                },
+                CapturedInput::Key {
+                    virtual_key: 0xa0,
+                    modifiers: 0,
+                    pressed: false
+                },
+                CapturedInput::Key {
+                    virtual_key: 0x31,
+                    modifiers: 0,
+                    pressed: true
+                },
+                CapturedInput::Key {
+                    virtual_key: 0x31,
+                    modifiers: 0,
+                    pressed: false
+                },
             ]
         );
     }
@@ -532,7 +806,20 @@ mod tests {
     #[test]
     fn wheel_uses_windows_detents() {
         let (mut input, queue, _) = capture(true);
-        input.handle(InputEvent::MouseWheel { x: 0, y: -1, flipped: false }, WINDOW);
-        assert_eq!(drain(&queue), vec![CapturedInput::MouseWheel { delta_x: 0, delta_y: -120 }]);
+        input.handle(
+            InputEvent::MouseWheel {
+                x: 0,
+                y: -1,
+                flipped: false,
+            },
+            WINDOW,
+        );
+        assert_eq!(
+            drain(&queue),
+            vec![CapturedInput::MouseWheel {
+                delta_x: 0,
+                delta_y: -120
+            }]
+        );
     }
 }

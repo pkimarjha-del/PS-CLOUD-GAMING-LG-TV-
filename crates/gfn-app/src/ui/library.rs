@@ -6,8 +6,8 @@ use super::detail::Detail;
 use super::*;
 
 const COLUMNS: usize = 6;
-pub(super) const TILE_W: f32 = 240.0;
-pub(super) const TILE_H: f32 = 320.0;
+pub(super) const TILE_W: f32 = 260.0;
+pub(super) const TILE_H: f32 = 150.0;
 const TILE_RADIUS: f32 = 12.0;
 const ROW_H: f32 = TILE_H + 84.0;
 /// A row's tile and title, without the gap below them: two of these fit on screen, two
@@ -17,14 +17,14 @@ const TOOLBAR_Y: f32 = 140.0;
 const TOOLBAR_H: f32 = 48.0;
 const TOOL_SIZE: f32 = 24.0;
 const SEARCH_W: f32 = 460.0;
-const GRID_TOP: f32 = 216.0;
-const GRID_BOTTOM: f32 = 1000.0;
+const GRID_TOP: f32 = 686.0;
+const GRID_BOTTOM: f32 = 1008.0;
 const GENRE_MENU_W: f32 = 520.0;
 const GENRE_ROW_H: f32 = 64.0;
 const GENRE_ROWS_SHOWN: usize = 10;
-/// Artwork textures kept before those far from the viewport are dropped (about 300 KB each at
+/// Artwork textures kept before those far from the viewport are dropped (about 150 KB each at
 /// 1080p); dropped ones reload from the core's disk cache when scrolled back into view.
-const ART_KEPT: usize = 96;
+const ART_KEPT: usize = 32;
 /// Rows either side of the visible ones whose artwork survives eviction.
 const ART_MARGIN_ROWS: usize = 3;
 
@@ -39,10 +39,27 @@ pub(super) enum Header {
     Account,
 }
 
-const GFN_HEADER: [Header; 5] = [Header::Xbox, Header::Region, Header::Settings, Header::Controllers, Header::Account];
-const GFN_HEADER_WITH_UPDATE: [Header; 6] =
-    [Header::Update, Header::Xbox, Header::Region, Header::Settings, Header::Controllers, Header::Account];
-const XBOX_HEADER: [Header; 4] = [Header::Xbox, Header::Settings, Header::Controllers, Header::Account];
+const GFN_HEADER: [Header; 5] = [
+    Header::Xbox,
+    Header::Region,
+    Header::Settings,
+    Header::Controllers,
+    Header::Account,
+];
+const GFN_HEADER_WITH_UPDATE: [Header; 6] = [
+    Header::Update,
+    Header::Xbox,
+    Header::Region,
+    Header::Settings,
+    Header::Controllers,
+    Header::Account,
+];
+const XBOX_HEADER: [Header; 4] = [
+    Header::Xbox,
+    Header::Settings,
+    Header::Controllers,
+    Header::Account,
+];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Tool {
@@ -99,6 +116,7 @@ pub(super) struct Library {
     focus: Focus,
     /// The selected tile, as a position in `view`.
     selected: usize,
+    selection_changed: Instant,
     /// The genre menu is open, with this row focused.
     genre_menu: Option<usize>,
     scroll: f32,
@@ -116,8 +134,14 @@ pub(super) struct Library {
 
 impl Library {
     pub(super) fn new(prefs: PathBuf) -> Self {
-        let stored = std::fs::read(&prefs).ok().and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
-        let sort = if stored.is_some_and(|v| v["sort"] == "title") { Sort::Title } else { Sort::Recent };
+        let stored = std::fs::read(&prefs)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
+        let sort = if stored.is_some_and(|v| v["sort"] == "title") {
+            Sort::Title
+        } else {
+            Sort::Recent
+        };
         Self {
             games: Vec::new(),
             view: Vec::new(),
@@ -129,6 +153,7 @@ impl Library {
             genre_names: HashMap::new(),
             focus: Focus::Grid,
             selected: 0,
+            selection_changed: Instant::now(),
             genre_menu: None,
             scroll: 0.0,
             art: HashMap::new(),
@@ -157,7 +182,11 @@ impl Library {
         }
         self.update = update;
         if let Focus::Header(index) = self.focus {
-            self.focus = Focus::Header(if update { index + 1 } else { index.saturating_sub(1) });
+            self.focus = Focus::Header(if update {
+                index + 1
+            } else {
+                index.saturating_sub(1)
+            });
         }
     }
 
@@ -210,21 +239,30 @@ impl Library {
             self.sort,
             self.xbox && self.free_only,
         );
-        self.selected = current.and_then(|game| self.view.iter().position(|&i| i == game)).unwrap_or(0);
+        self.selected = current
+            .and_then(|game| self.view.iter().position(|&i| i == game))
+            .unwrap_or(0);
         if self.view.is_empty() && self.focus == Focus::Grid {
             self.focus = Focus::Toolbar(0);
         }
     }
 
     pub(super) fn genre_label(&self, code: &str) -> String {
-        self.genre_names.get(code).cloned().unwrap_or_else(|| title_case(code))
+        self.genre_names
+            .get(code)
+            .cloned()
+            .unwrap_or_else(|| title_case(code))
     }
 
     /// "All genres" first, then each genre in the library with its number of games, most first.
     /// Counted over the whole library so they stay put while a search is typed.
     fn genre_rows(&self) -> Vec<(Option<String>, usize)> {
         let mut rows = vec![(None, self.games.len())];
-        rows.extend(genre_counts(&self.games).into_iter().map(|(genre, count)| (Some(genre), count)));
+        rows.extend(
+            genre_counts(&self.games)
+                .into_iter()
+                .map(|(genre, count)| (Some(genre), count)),
+        );
         rows
     }
 
@@ -253,11 +291,7 @@ impl Library {
     }
 
     fn tools(&self) -> &'static [Tool] {
-        if self.xbox {
-            &XBOX_TOOLS
-        } else {
-            &TOOLS
-        }
+        if self.xbox { &XBOX_TOOLS } else { &TOOLS }
     }
 
     fn toggle_free(&mut self) {
@@ -282,6 +316,7 @@ impl Library {
             return Outcome::Nothing;
         }
         let count = self.view.len();
+        let selected_before = self.selected;
         match self.focus {
             Focus::Header(index) => match nav {
                 Nav::Left => self.focus = Focus::Header(index.saturating_sub(1)),
@@ -300,7 +335,10 @@ impl Library {
                 Nav::Select => match self.tools()[index] {
                     Tool::Search => return Outcome::Type,
                     Tool::Genre => {
-                        let current = self.genre_rows().iter().position(|(genre, _)| *genre == self.genre);
+                        let current = self
+                            .genre_rows()
+                            .iter()
+                            .position(|(genre, _)| *genre == self.genre);
                         self.genre_menu = Some(current.unwrap_or(0));
                     }
                     Tool::Sort => self.toggle_sort(),
@@ -318,22 +356,33 @@ impl Library {
                     Nav::Up if *selected < COLUMNS => self.focus = Focus::Toolbar(0),
                     Nav::Up => *selected -= COLUMNS,
                     Nav::Left if *selected % COLUMNS > 0 => *selected -= 1,
-                    Nav::Right if *selected % COLUMNS + 1 < COLUMNS && *selected + 1 < count => *selected += 1,
+                    Nav::Right if *selected % COLUMNS + 1 < COLUMNS && *selected + 1 < count => {
+                        *selected += 1
+                    }
                     Nav::Down if *selected + COLUMNS < count => *selected += COLUMNS,
                     // The last row may be short: moving down from above it lands on its last tile.
-                    Nav::Down if *selected / COLUMNS + 1 < count.div_ceil(COLUMNS) => *selected = count - 1,
+                    Nav::Down if *selected / COLUMNS + 1 < count.div_ceil(COLUMNS) => {
+                        *selected = count - 1
+                    }
                     Nav::Select => return self.play().map_or(Outcome::Nothing, Outcome::Details),
                     Nav::Back => return Outcome::Exit,
                     _ => {}
                 }
             }
         }
+        if self.selected != selected_before {
+            self.selection_changed = Instant::now();
+        }
         Outcome::Nothing
     }
 
     pub(super) fn hint(&self, typing: bool) -> &'static str {
         if typing {
-            return if TV { "Type to search     Back  Done" } else { "Type to search     Enter  Done" };
+            return if TV {
+                "Type to search     Back  Done"
+            } else {
+                "Type to search     Enter  Done"
+            };
         }
         if self.genre_menu.is_some() {
             return "Up/Down  Move     OK  Apply     Back  Close";
@@ -379,10 +428,18 @@ impl Library {
 
 /// Every word of `query` appears somewhere in `search_text` (already lower-case).
 fn matches(search_text: &str, query: &str) -> bool {
-    query.split_whitespace().all(|word| search_text.contains(&word.to_lowercase()))
+    query
+        .split_whitespace()
+        .all(|word| search_text.contains(&word.to_lowercase()))
 }
 
-fn view(games: &[Game], query: &str, genre: Option<&str>, sort: Sort, free_only: bool) -> Vec<usize> {
+fn view(
+    games: &[Game],
+    query: &str,
+    genre: Option<&str>,
+    sort: Sort,
+    free_only: bool,
+) -> Vec<usize> {
     let mut view: Vec<usize> = games
         .iter()
         .enumerate()
@@ -406,7 +463,10 @@ fn genre_counts(games: &[Game]) -> Vec<(String, usize)> {
             *counts.entry(genre).or_default() += 1;
         }
     }
-    let mut counts: Vec<(String, usize)> = counts.into_iter().map(|(genre, count)| (genre.to_owned(), count)).collect();
+    let mut counts: Vec<(String, usize)> = counts
+        .into_iter()
+        .map(|(genre, count)| (genre.to_owned(), count))
+        .collect();
     counts.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
     counts
 }
@@ -417,7 +477,12 @@ pub(super) fn title_case(code: &str) -> String {
         .filter(|word| !word.is_empty())
         .map(|word| {
             let mut chars = word.chars();
-            chars.next().map_or_else(String::new, |first| first.to_uppercase().chain(chars.flat_map(char::to_lowercase)).collect())
+            chars.next().map_or_else(String::new, |first| {
+                first
+                    .to_uppercase()
+                    .chain(chars.flat_map(char::to_lowercase))
+                    .collect()
+            })
         })
         .collect::<Vec<_>>()
         .join(" ")
@@ -470,15 +535,35 @@ impl App {
     pub(super) fn library_typing(&mut self, event: InputEvent) {
         match event {
             InputEvent::Text(text) => self.library.type_text(text.as_str()),
-            InputEvent::Key { scancode: SCANCODE_BACKSPACE, pressed: true, .. } => self.library.erase(),
-            InputEvent::Key { scancode, keycode, pressed: true, repeat: false, .. }
-                if is_remote_back(scancode, keycode)
-                    || is_remote_key(scancode, keycode, KEYCODE_GREEN)
-                    || matches!(scancode, SCANCODE_ESCAPE | SCANCODE_RETURN | SCANCODE_KP_ENTER) =>
+            InputEvent::Key {
+                scancode: SCANCODE_BACKSPACE,
+                pressed: true,
+                ..
+            } => self.library.erase(),
+            InputEvent::Key {
+                scancode,
+                keycode,
+                pressed: true,
+                repeat: false,
+                ..
+            } if is_remote_back(scancode, keycode)
+                || is_remote_key(scancode, keycode, KEYCODE_GREEN)
+                || matches!(
+                    scancode,
+                    SCANCODE_ESCAPE | SCANCODE_RETURN | SCANCODE_KP_ENTER
+                ) =>
             {
                 self.close_keyboard();
             }
-            InputEvent::ControllerButton { button: 0 | 1, pressed: true, .. } | InputEvent::MouseButton { button: 1, pressed: true } => {
+            InputEvent::ControllerButton {
+                button: 0 | 1,
+                pressed: true,
+                ..
+            }
+            | InputEvent::MouseButton {
+                button: 1,
+                pressed: true,
+            } => {
                 self.close_keyboard();
             }
             _ => return,
@@ -489,7 +574,12 @@ impl App {
     fn tile_rect(&self, position: usize) -> Rect {
         let gap = (CANVAS_W - 2.0 * MARGIN - COLUMNS as f32 * TILE_W) / (COLUMNS as f32 - 1.0);
         let (row, col) = (position / COLUMNS, position % COLUMNS);
-        Rect::new(MARGIN + col as f32 * (TILE_W + gap), GRID_TOP + row as f32 * ROW_H - self.library.scroll, TILE_W, TILE_H)
+        Rect::new(
+            MARGIN + col as f32 * (TILE_W + gap),
+            GRID_TOP + row as f32 * ROW_H - self.library.scroll,
+            TILE_W,
+            TILE_H,
+        )
     }
 
     /// Left to right, ending with the user's name.
@@ -510,7 +600,9 @@ impl App {
                     _ => String::new(),
                 };
                 let w = match button {
-                    Header::Xbox | Header::Region | Header::Account => self.painter.text_width(&label, 28.0, true) + 64.0,
+                    Header::Xbox | Header::Region | Header::Account => {
+                        self.painter.text_width(&label, 28.0, true) + 64.0
+                    }
                     _ if label.is_empty() => 60.0,
                     _ => 60.0 + self.painter.text_width(&label, 28.0, true) + 24.0,
                 };
@@ -527,20 +619,27 @@ impl App {
     /// In `TOOLS` order.
     fn toolbar_buttons(&self) -> Vec<(Rect, String)> {
         let library = &self.library;
-        let search = if library.query.is_empty() { "Search games".to_owned() } else { library.query.clone() };
-        let genre = library.genre.as_deref().map_or_else(|| "All".to_owned(), |genre| library.genre_label(genre));
+        let search = if library.query.is_empty() {
+            "Search games".to_owned()
+        } else {
+            library.query.clone()
+        };
+        let genre = library
+            .genre
+            .as_deref()
+            .map_or_else(|| "All".to_owned(), |genre| library.genre_label(genre));
         let sort = match library.sort {
             Sort::Recent => "Recently played",
             Sort::Title => "A–Z",
         };
         let mut buttons = vec![(Rect::new(MARGIN, TOOLBAR_Y, SEARCH_W, TOOLBAR_H), search)];
         let mut x = MARGIN + SEARCH_W + 20.0;
-        let mut labels = vec![
-            format!("Genre: {genre}  ⌄"),
-            format!("Sort: {sort}"),
-        ];
+        let mut labels = vec![format!("Genre: {genre}  ⌄"), format!("Sort: {sort}")];
         if library.xbox {
-            labels.push(format!("Free: {}", if library.free_only { "Only" } else { "All" }));
+            labels.push(format!(
+                "Free: {}",
+                if library.free_only { "Only" } else { "All" }
+            ));
         }
         for label in labels {
             let w = self.painter.text_width(&label, TOOL_SIZE, true) + 48.0;
@@ -552,7 +651,9 @@ impl App {
 
     /// The open genre menu's rows on screen, scrolled to keep the focused one in view.
     fn genre_menu_rows(&self) -> Vec<GenreRow> {
-        let Some(focus) = self.library.genre_menu else { return Vec::new() };
+        let Some(focus) = self.library.genre_menu else {
+            return Vec::new();
+        };
         let anchor = self.toolbar_buttons()[1].0;
         let first = (focus + 1).saturating_sub(GENRE_ROWS_SHOWN);
         let top = anchor.y + anchor.h + 24.0;
@@ -564,9 +665,17 @@ impl App {
             .take(GENRE_ROWS_SHOWN)
             .enumerate()
             .map(|(slot, (index, (genre, count)))| GenreRow {
-                rect: Rect::new(anchor.x, top + slot as f32 * GENRE_ROW_H, GENRE_MENU_W, GENRE_ROW_H - 8.0),
+                rect: Rect::new(
+                    anchor.x,
+                    top + slot as f32 * GENRE_ROW_H,
+                    GENRE_MENU_W,
+                    GENRE_ROW_H - 8.0,
+                ),
                 index,
-                label: genre.as_deref().map_or_else(|| "All genres".to_owned(), |genre| self.library.genre_label(genre)),
+                label: genre.as_deref().map_or_else(
+                    || "All genres".to_owned(),
+                    |genre| self.library.genre_label(genre),
+                ),
                 count,
                 active: genre == self.library.genre,
             })
@@ -595,21 +704,47 @@ impl App {
             return;
         }
         let (x, y) = self.mouse;
-        let before = (self.library.focus, self.library.selected, self.library.genre_menu);
+        let before = (
+            self.library.focus,
+            self.library.selected,
+            self.library.genre_menu,
+        );
         if self.library.genre_menu.is_some() {
-            if let Some(row) = self.genre_menu_rows().into_iter().find(|row| row.rect.contains(x, y)) {
+            if let Some(row) = self
+                .genre_menu_rows()
+                .into_iter()
+                .find(|row| row.rect.contains(x, y))
+            {
                 self.library.genre_menu = Some(row.index);
             }
-        } else if let Some(index) = self.header_buttons().iter().position(|(rect, _, _)| rect.contains(x, y)) {
+        } else if let Some(index) = self
+            .header_buttons()
+            .iter()
+            .position(|(rect, _, _)| rect.contains(x, y))
+        {
             self.library.focus = Focus::Header(index);
-        } else if let Some(index) = self.toolbar_buttons().iter().position(|(rect, _)| rect.contains(x, y)) {
+        } else if let Some(index) = self
+            .toolbar_buttons()
+            .iter()
+            .position(|(rect, _)| rect.contains(x, y))
+        {
             self.library.focus = Focus::Toolbar(index);
         } else if (GRID_TOP - 20.0..GRID_BOTTOM).contains(&y) {
-            if let Some(position) = (0..self.library.view.len()).find(|&i| self.tile_rect(i).contains(x, y)) {
+            if let Some(position) =
+                (0..self.library.view.len()).find(|&i| self.tile_rect(i).contains(x, y))
+            {
                 (self.library.focus, self.library.selected) = (Focus::Grid, position);
             }
         }
-        self.dirty |= before != (self.library.focus, self.library.selected, self.library.genre_menu);
+        self.dirty |= before
+            != (
+                self.library.focus,
+                self.library.selected,
+                self.library.genre_menu,
+            );
+        if before.1 != self.library.selected {
+            self.library.selection_changed = Instant::now();
+        }
     }
 
     pub(super) fn library_click(&mut self) {
@@ -618,8 +753,30 @@ impl App {
             return;
         }
         let (x, y) = self.mouse;
+        if (24.0..112.0).contains(&y) && (430.0..1080.0).contains(&x) {
+            if (430.0..650.0).contains(&x) {
+                if matches!(self.screen, Screen::Xbox) {
+                    self.xbox_nav(Nav::Back);
+                }
+            } else if (660.0..820.0).contains(&x) {
+                if !matches!(self.screen, Screen::Xbox) {
+                    self.open_xbox();
+                }
+            } else if (940.0..1080.0).contains(&x) {
+                self.open_header(Header::Settings);
+            }
+            return;
+        }
+        if Rect::new(112.0, 496.0, 220.0, 68.0).contains(x, y) {
+            self.library_play();
+            return;
+        }
         if self.library.genre_menu.is_some() {
-            match self.genre_menu_rows().into_iter().find(|row| row.rect.contains(x, y)) {
+            match self
+                .genre_menu_rows()
+                .into_iter()
+                .find(|row| row.rect.contains(x, y))
+            {
                 Some(row) => {
                     self.library.genre_menu = Some(row.index);
                     self.library_nav(Nav::Select);
@@ -628,13 +785,26 @@ impl App {
             }
             return;
         }
-        if let Some((_, _, button)) = self.header_buttons().into_iter().find(|(rect, _, _)| rect.contains(x, y)) {
+        if let Some((_, _, button)) = self
+            .header_buttons()
+            .into_iter()
+            .find(|(rect, _, _)| rect.contains(x, y))
+        {
             self.open_header(button);
-        } else if let Some(index) = self.toolbar_buttons().iter().position(|(rect, _)| rect.contains(x, y)) {
+        } else if let Some(index) = self
+            .toolbar_buttons()
+            .iter()
+            .position(|(rect, _)| rect.contains(x, y))
+        {
             self.library.focus = Focus::Toolbar(index);
             self.library_nav(Nav::Select);
         } else if (GRID_TOP - 20.0..GRID_BOTTOM).contains(&y) {
-            if let Some(position) = (0..self.library.view.len()).find(|&i| self.tile_rect(i).contains(x, y)) {
+            if let Some(position) =
+                (0..self.library.view.len()).find(|&i| self.tile_rect(i).contains(x, y))
+            {
+                if self.library.selected != position {
+                    self.library.selection_changed = Instant::now();
+                }
                 (self.library.focus, self.library.selected) = (Focus::Grid, position);
                 self.library_nav(Nav::Select);
             }
@@ -654,7 +824,12 @@ impl App {
         self.library.art.insert(url.to_owned(), Art::Requested);
         let scale = self.painter.scale();
         let px = |units: f32| (units * scale).round() as u32;
-        let _ = self.art.send(art::Message::Want(art::Job { url: url.to_owned(), width: px(w), height: px(h), radius: px(radius) }));
+        let _ = self.art.send(art::Message::Want(art::Job {
+            url: url.to_owned(),
+            width: px(w),
+            height: px(h),
+            radius: px(radius),
+        }));
     }
 
     /// Tells the artwork thread what is on screen now, so work for anything else is dropped.
@@ -664,7 +839,9 @@ impl App {
         }
         // Requests for artwork no longer shown are dropped by the artwork thread; forgetting them
         // here makes them ask again if they come back into view.
-        self.library.art.retain(|url, art| !matches!(art, Art::Requested) || on_screen.contains(url));
+        self.library
+            .art
+            .retain(|url, art| !matches!(art, Art::Requested) || on_screen.contains(url));
         let _ = self.art.send(art::Message::Visible(on_screen.clone()));
         self.library.on_screen = on_screen;
     }
@@ -687,6 +864,7 @@ impl App {
     pub(super) fn draw_library(&mut self, window: &mut Window) {
         self.upload_art(window);
         let xbox = matches!(self.screen, Screen::Xbox);
+        let accent = if xbox { XBOX_ACCENT } else { ACCENT };
         if self.library.detail.is_some() {
             self.draw_detail(window);
             return;
@@ -695,8 +873,104 @@ impl App {
         let header = self.header_buttons();
         let tools = self.toolbar_buttons();
         let menu_open = self.library.genre_menu.is_some();
+        self.draw_dashboard_hero(window, accent, xbox);
         let p = &mut self.painter;
-        p.text(window, if xbox { "Xbox Cloud Gaming" } else { "GeForce NOW" }, MARGIN, 64.0, 48.0, TEXT, true, Align::Left);
+        let tabs = Rect::new(32.0, 24.0, CANVAS_W - 64.0, 88.0);
+        p.round_rect(window, tabs, 26.0, [13, 19, 30, 222]);
+        p.text(
+            window,
+            if xbox { "XBOX" } else { "PS5" },
+            70.0,
+            43.0,
+            30.0,
+            accent,
+            true,
+            Align::Left,
+        );
+        p.text(
+            window,
+            if xbox { "CLOUD GAMING" } else { "GEFORCE NOW" },
+            70.0,
+            77.0,
+            18.0,
+            DIM,
+            true,
+            Align::Left,
+        );
+        p.text(
+            window,
+            &chrono::Local::now().format("%-I:%M %p").to_string(),
+            205.0,
+            52.0,
+            22.0,
+            TEXT,
+            true,
+            Align::Left,
+        );
+        p.round_rect(
+            window,
+            Rect::new(300.0, 62.0, 8.0, 8.0),
+            4.0,
+            [130, 143, 162, 255],
+        );
+        p.text(window, "NET", 316.0, 55.0, 16.0, DIM, true, Align::Left);
+        p.icon(window, Icon::Controller, 365.0, 68.0, 24.0, TEXT);
+        p.text(
+            window,
+            &self.controllers.connected().to_string(),
+            388.0,
+            59.0,
+            18.0,
+            TEXT,
+            true,
+            Align::Left,
+        );
+        p.text(
+            window,
+            "PS5 / GeForce NOW",
+            440.0,
+            52.0,
+            24.0,
+            if xbox { DIM } else { TEXT },
+            !xbox,
+            Align::Left,
+        );
+        p.text(
+            window,
+            "Xbox Cloud Gaming",
+            670.0,
+            52.0,
+            24.0,
+            if xbox { TEXT } else { DIM },
+            xbox,
+            Align::Left,
+        );
+        p.text(
+            window,
+            "Library",
+            830.0,
+            52.0,
+            24.0,
+            TEXT,
+            true,
+            Align::Left,
+        );
+        p.text(
+            window,
+            "Settings",
+            950.0,
+            52.0,
+            24.0,
+            DIM,
+            false,
+            Align::Left,
+        );
+        p.round_rect(
+            window,
+            Rect::new(if xbox { 665.0 } else { 435.0 }, 88.0, 208.0, 3.0),
+            1.0,
+            accent,
+        );
         let hint = if xbox && self.library.focus == Focus::Grid {
             "OK  Play free game     Green  Play     Back  GeForce NOW"
         } else {
@@ -706,44 +980,143 @@ impl App {
         for (index, (rect, label, kind)) in header.into_iter().enumerate() {
             let focused = self.library.focus == Focus::Header(index) && !menu_open;
             match kind {
-                Header::Xbox => button(p, window, rect, &label, focused),
-                Header::Update => icon_button(p, window, rect, Icon::Update, &label, focused, ACCENT),
-                Header::Region => button(p, window, rect, &label, focused),
-                Header::Settings => icon_button(p, window, rect, Icon::Cog, &label, focused, TEXT),
-                Header::Controllers => icon_button(p, window, rect, Icon::Controller, &label, focused, TEXT),
-                Header::Account => button(p, window, rect, &label, focused),
+                Header::Xbox => button_theme(p, window, rect, &label, focused, accent),
+                Header::Update => icon_button_theme(
+                    p,
+                    window,
+                    rect,
+                    Icon::Update,
+                    &label,
+                    focused,
+                    ACCENT,
+                    accent,
+                ),
+                Header::Region => button_theme(p, window, rect, &label, focused, accent),
+                Header::Settings => {
+                    icon_button_theme(p, window, rect, Icon::Cog, &label, focused, TEXT, accent)
+                }
+                Header::Controllers => icon_button_theme(
+                    p,
+                    window,
+                    rect,
+                    Icon::Controller,
+                    &label,
+                    focused,
+                    TEXT,
+                    accent,
+                ),
+                Header::Account => button_theme(p, window, rect, &label, focused, accent),
             }
         }
         for (index, (rect, label)) in tools.into_iter().enumerate() {
             let focused = self.library.focus == Focus::Toolbar(index) && !menu_open;
             if self.library.tools()[index] != Tool::Search {
-                pill(p, window, rect, &label, focused, TOOL_SIZE);
+                pill_theme(p, window, rect, &label, focused, TOOL_SIZE, accent);
                 continue;
             }
             let radius = rect.h / 2.0;
             if focused {
-                p.halo(window, rect, radius, 4.0, ACCENT);
+                p.halo(window, rect, radius, 4.0, accent);
             }
-            p.round_rect(window, rect, radius, if focused || typing { BUTTON } else { PANEL });
-            let text = if typing { format!("{}|", self.library.query) } else { label };
+            p.round_rect(
+                window,
+                rect,
+                radius,
+                if focused || typing { BUTTON } else { PANEL },
+            );
+            let text = if typing {
+                format!("{}|", self.library.query)
+            } else {
+                label
+            };
             let text = p.fit(&text, TOOL_SIZE, false, rect.w - 48.0);
-            let color = if self.library.query.is_empty() && !typing { DIM } else { TEXT };
-            p.text(window, &text, rect.x + 24.0, text_top(rect, TOOL_SIZE), TOOL_SIZE, color, false, Align::Left);
+            let color = if self.library.query.is_empty() && !typing {
+                DIM
+            } else {
+                TEXT
+            };
+            p.text(
+                window,
+                &text,
+                rect.x + 24.0,
+                text_top(rect, TOOL_SIZE),
+                TOOL_SIZE,
+                color,
+                false,
+                Align::Left,
+            );
         }
         let (shown, total) = (self.library.view.len(), self.library.games.len());
         if total > 0 {
-            let count = if shown == total { format!("{total} games") } else { format!("{shown} of {total} games") };
+            let count = if shown == total {
+                format!("{total} games")
+            } else {
+                format!("{shown} of {total} games")
+            };
             let bar = Rect::new(0.0, TOOLBAR_Y, 0.0, TOOLBAR_H);
-            p.text(window, &count, CANVAS_W - MARGIN, text_top(bar, TOOL_SIZE), TOOL_SIZE, DIM, false, Align::Right);
+            p.text(
+                window,
+                &count,
+                CANVAS_W - MARGIN,
+                text_top(bar, TOOL_SIZE),
+                TOOL_SIZE,
+                DIM,
+                false,
+                Align::Right,
+            );
         }
         if total == 0 {
-            p.text(window, if xbox { "No Xbox Cloud Gaming titles found" } else { "Your library is empty" }, CANVAS_W / 2.0, 440.0, 44.0, TEXT, true, Align::Center);
-            p.text(window, if xbox { "Sign in to load your Game Pass and free-to-play games." } else { "Add games at play.geforcenow.com and they will show up here." }, CANVAS_W / 2.0, 510.0, 30.0, DIM, false, Align::Center);
+            p.text(
+                window,
+                if xbox {
+                    "No Xbox Cloud Gaming titles found"
+                } else {
+                    "Your library is empty"
+                },
+                CANVAS_W / 2.0,
+                440.0,
+                44.0,
+                TEXT,
+                true,
+                Align::Center,
+            );
+            p.text(
+                window,
+                if xbox {
+                    "Sign in to load your Game Pass and free-to-play games."
+                } else {
+                    "Add games at play.geforcenow.com and they will show up here."
+                },
+                CANVAS_W / 2.0,
+                510.0,
+                30.0,
+                DIM,
+                false,
+                Align::Center,
+            );
             return;
         }
         if shown == 0 {
-            p.text(window, "No games match", CANVAS_W / 2.0, 480.0, 44.0, TEXT, true, Align::Center);
-            p.text(window, "Clear the search or choose All genres.", CANVAS_W / 2.0, 550.0, 30.0, DIM, false, Align::Center);
+            p.text(
+                window,
+                "No games match",
+                CANVAS_W / 2.0,
+                480.0,
+                44.0,
+                TEXT,
+                true,
+                Align::Center,
+            );
+            p.text(
+                window,
+                "Clear the search or choose All genres.",
+                CANVAS_W / 2.0,
+                550.0,
+                30.0,
+                DIM,
+                false,
+                Align::Center,
+            );
             self.draw_genre_menu(window);
             return;
         }
@@ -752,14 +1125,32 @@ impl App {
         let rows = ((GRID_BOTTOM - GRID_TOP) / ROW_H).ceil() as usize + 2;
         let visible = first_row * COLUMNS..((first_row + rows) * COLUMNS).min(shown);
         let visible = visible.start.min(visible.end)..visible.end;
-        let on_screen: HashSet<String> =
-            self.library.view[visible.clone()].iter().filter_map(|&index| self.library.games[index].art.clone()).collect();
+        let on_screen: HashSet<String> = self.library.view[visible.clone()]
+            .iter()
+            .filter_map(|&index| self.library.games[index].art.clone())
+            .collect();
         self.show_art(on_screen);
-        let clip = self.painter.area(Rect::new(0.0, GRID_TOP - 24.0, CANVAS_W, GRID_BOTTOM - GRID_TOP + 24.0));
+        let clip = self.painter.area(Rect::new(
+            0.0,
+            GRID_TOP - 24.0,
+            CANVAS_W,
+            GRID_BOTTOM - GRID_TOP + 24.0,
+        ));
         window.clip(Some(clip));
         for position in visible {
-            let rect = self.tile_rect(position);
-            let focused = position == self.library.selected && self.library.focus == Focus::Grid && !menu_open;
+            let mut rect = self.tile_rect(position);
+            let focused = position == self.library.selected
+                && self.library.focus == Focus::Grid
+                && !menu_open;
+            if focused {
+                let scale = 1.12;
+                rect = Rect::new(
+                    rect.x - rect.w * (scale - 1.0) / 2.0,
+                    rect.y - rect.h * (scale - 1.0) / 2.0,
+                    rect.w * scale,
+                    rect.h * scale,
+                );
+            }
             if let Some(url) = self.library.games[self.library.view[position]].art.clone() {
                 self.want_art(&url, TILE_W, TILE_H, TILE_RADIUS);
             }
@@ -767,30 +1158,188 @@ impl App {
             let game = &self.library.games[game_index];
             let p = &mut self.painter;
             if focused {
-                p.halo(window, rect, TILE_RADIUS, 6.0, ACCENT);
+                let glow =
+                    (185.0 + (self.clock.elapsed().as_secs_f32() * 3.0).sin().abs() * 70.0) as u8;
+                p.halo(
+                    window,
+                    rect,
+                    TILE_RADIUS,
+                    5.0,
+                    [accent[0], accent[1], accent[2], glow],
+                );
             }
             p.round_rect(window, rect, TILE_RADIUS, TILE);
             match game.art.as_ref().and_then(|url| self.library.art.get(url)) {
                 Some(Art::Ready(texture)) => p.image(window, texture, rect, 255),
                 _ => {
-                    p.paragraph(window, &game.title, Rect::new(rect.x + 20.0, rect.y + 130.0, rect.w - 40.0, 200.0), 26.0, DIM, Align::Center);
+                    p.paragraph(
+                        window,
+                        &game.title,
+                        Rect::new(rect.x + 20.0, rect.y + 130.0, rect.w - 40.0, 200.0),
+                        26.0,
+                        DIM,
+                        Align::Center,
+                    );
                 }
             }
             if game.hdr() {
                 hdr_badge(p, window, rect);
             }
-            if xbox && self.xbox_ui.titles.get(game_index).is_some_and(|title| title.is_free) {
+            if xbox
+                && self
+                    .xbox_ui
+                    .titles
+                    .get(game_index)
+                    .is_some_and(|title| title.is_free)
+            {
                 let badge = Rect::new(rect.x + 14.0, rect.y + 14.0, 76.0, 32.0);
-                p.round_rect(window, badge, 8.0, ACCENT);
-                p.text(window, "FREE", badge.x + badge.w / 2.0, badge.y + 6.0, 18.0, ON_ACCENT, true, Align::Center);
+                p.round_rect(window, badge, 8.0, accent);
+                p.text(
+                    window,
+                    "FREE",
+                    badge.x + badge.w / 2.0,
+                    badge.y + 6.0,
+                    18.0,
+                    ON_ACCENT,
+                    true,
+                    Align::Center,
+                );
             }
             let title = p.fit(&game.title, 26.0, focused, TILE_W);
-            p.text(window, &title, rect.x, rect.y + TILE_H + 18.0, 26.0, if focused { TEXT } else { DIM }, focused, Align::Left);
+            p.text(
+                window,
+                &title,
+                rect.x,
+                rect.y + TILE_H + 18.0,
+                26.0,
+                if focused { TEXT } else { DIM },
+                focused,
+                Align::Left,
+            );
         }
         window.clip(None);
         self.draw_grid_scrollbar(window, shown);
         self.evict_far_art(first_row, rows);
         self.draw_genre_menu(window);
+    }
+
+    fn draw_dashboard_hero(&mut self, window: &mut Window, accent: Rgba, xbox: bool) {
+        let panel = Rect::new(48.0, 224.0, CANVAS_W - 96.0, 410.0);
+        let selected = self.library.view.get(self.library.selected).copied();
+        let title = selected
+            .and_then(|index| self.library.games.get(index))
+            .map(|game| game.title.clone());
+        let art = selected
+            .and_then(|index| self.library.games.get(index))
+            .and_then(|game| game.art.as_ref())
+            .and_then(|url| self.library.art.get(url))
+            .and_then(|art| match art {
+                Art::Ready(texture) => Some(texture),
+                _ => None,
+            });
+        let art_alpha = (self.library.selection_changed.elapsed().as_secs_f32() / 0.24 * 116.0)
+            .clamp(0.0, 116.0) as u8;
+        let p = &mut self.painter;
+        p.round_rect(window, panel, 30.0, [8, 13, 22, 255]);
+        if let Some(texture) = art {
+            p.image(
+                window,
+                texture,
+                Rect::new(panel.x + 4.0, panel.y + 4.0, panel.w - 8.0, panel.h - 8.0),
+                art_alpha,
+            );
+        }
+        p.round_rect(
+            window,
+            Rect::new(panel.x + 4.0, panel.y + 4.0, 820.0, panel.h - 8.0),
+            26.0,
+            [5, 9, 17, 222],
+        );
+        p.round_rect(
+            window,
+            Rect::new(panel.x + 4.0, panel.y + panel.h - 8.0, panel.w - 8.0, 4.0),
+            2.0,
+            [accent[0], accent[1], accent[2], 210],
+        );
+        p.text(
+            window,
+            if xbox {
+                "XBOX CLOUD GAMING"
+            } else {
+                "PLAYSTATION 5  ·  YOUR LIBRARY"
+            },
+            112.0,
+            274.0,
+            22.0,
+            accent,
+            true,
+            Align::Left,
+        );
+        if let Some(title) = title {
+            let title = p.fit(&title, 54.0, true, 720.0);
+            p.text(window, &title, 112.0, 338.0, 54.0, TEXT, true, Align::Left);
+            p.text(
+                window,
+                "Ready when you are.",
+                112.0,
+                420.0,
+                28.0,
+                [207, 215, 228, 255],
+                false,
+                Align::Left,
+            );
+            let play = Rect::new(112.0, 496.0, 220.0, 68.0);
+            p.round_rect(window, play, 34.0, accent);
+            p.text(
+                window,
+                "PLAY",
+                play.x + play.w / 2.0,
+                play.y + 18.0,
+                28.0,
+                ON_ACCENT,
+                true,
+                Align::Center,
+            );
+        } else {
+            p.text(
+                window,
+                if xbox {
+                    "Xbox Cloud Gaming"
+                } else {
+                    "Play your way"
+                },
+                112.0,
+                350.0,
+                50.0,
+                TEXT,
+                true,
+                Align::Left,
+            );
+            p.text(
+                window,
+                if xbox {
+                    "Choose a cloud game below."
+                } else {
+                    "Your games appear here when your library loads."
+                },
+                112.0,
+                430.0,
+                28.0,
+                DIM,
+                false,
+                Align::Left,
+            );
+        }
+        p.text(
+            window,
+            "RECENTLY PLAYED",
+            panel.x + panel.w - 36.0,
+            panel.y + panel.h - 42.0,
+            18.0,
+            TEXT,
+            true,
+            Align::Right,
+        );
     }
 
     /// In the right margin, only when the grid is taller than the screen.
@@ -805,42 +1354,104 @@ impl App {
         let at = (self.library.scroll / (content - visible)).clamp(0.0, 1.0);
         let p = &mut self.painter;
         p.round_rect(window, track, 3.0, BUTTON);
-        p.round_rect(window, Rect::new(track.x, track.y + at * (track.h - thumb_h), track.w, thumb_h), 3.0, DIM);
+        p.round_rect(
+            window,
+            Rect::new(
+                track.x,
+                track.y + at * (track.h - thumb_h),
+                track.w,
+                thumb_h,
+            ),
+            3.0,
+            DIM,
+        );
     }
 
     fn draw_genre_menu(&mut self, window: &mut Window) {
         let rows = self.genre_menu_rows();
-        let (Some(first), Some(last)) = (rows.first(), rows.last()) else { return };
+        let (Some(first), Some(last)) = (rows.first(), rows.last()) else {
+            return;
+        };
         let focus = self.library.genre_menu;
-        let panel = Rect::new(first.rect.x - 12.0, first.rect.y - 12.0, GENRE_MENU_W + 24.0, last.rect.y + last.rect.h - first.rect.y + 24.0);
+        let accent = if self.library.xbox {
+            XBOX_ACCENT
+        } else {
+            ACCENT
+        };
+        let panel = Rect::new(
+            first.rect.x - 12.0,
+            first.rect.y - 12.0,
+            GENRE_MENU_W + 24.0,
+            last.rect.y + last.rect.h - first.rect.y + 24.0,
+        );
         let p = &mut self.painter;
         p.halo(window, panel, 18.0, 2.0, BUTTON);
         p.round_rect(window, panel, 18.0, PANEL);
         for row in &rows {
             let focused = Some(row.index) == focus;
             if focused {
-                p.round_rect(window, row.rect, 12.0, ACCENT);
+                p.round_rect(window, row.rect, 12.0, accent);
             }
-            let (color, dim) = if focused { (ON_ACCENT, ON_ACCENT) } else { (TEXT, DIM) };
+            let (color, dim) = if focused {
+                (ON_ACCENT, ON_ACCENT)
+            } else {
+                (TEXT, DIM)
+            };
             if row.active {
-                p.text(window, "✓", row.rect.x + 20.0, row.rect.y + 12.0, 28.0, if focused { ON_ACCENT } else { ACCENT }, true, Align::Left);
+                p.text(
+                    window,
+                    "✓",
+                    row.rect.x + 20.0,
+                    row.rect.y + 12.0,
+                    28.0,
+                    if focused { ON_ACCENT } else { accent },
+                    true,
+                    Align::Left,
+                );
             }
             let label = p.fit(&row.label, 28.0, row.active, row.rect.w - 160.0);
-            p.text(window, &label, row.rect.x + 60.0, row.rect.y + 12.0, 28.0, color, row.active, Align::Left);
-            p.text(window, &row.count.to_string(), row.rect.x + row.rect.w - 24.0, row.rect.y + 12.0, 28.0, dim, false, Align::Right);
+            p.text(
+                window,
+                &label,
+                row.rect.x + 60.0,
+                row.rect.y + 12.0,
+                28.0,
+                color,
+                row.active,
+                Align::Left,
+            );
+            p.text(
+                window,
+                &row.count.to_string(),
+                row.rect.x + row.rect.w - 24.0,
+                row.rect.y + 12.0,
+                28.0,
+                dim,
+                false,
+                Align::Right,
+            );
         }
     }
 
     fn evict_far_art(&mut self, first_row: usize, rows: usize) {
-        let ready = self.library.art.values().filter(|art| matches!(art, Art::Ready(_))).count();
+        let ready = self
+            .library
+            .art
+            .values()
+            .filter(|art| matches!(art, Art::Ready(_)))
+            .count();
         if ready <= ART_KEPT {
             return;
         }
         let start = first_row.saturating_sub(ART_MARGIN_ROWS) * COLUMNS;
         let end = ((first_row + rows + ART_MARGIN_ROWS) * COLUMNS).min(self.library.view.len());
-        let near: HashSet<&str> =
-            self.library.view[start.min(end)..end].iter().filter_map(|&index| self.library.games[index].art.as_deref()).collect();
-        self.library.art.retain(|url, art| !matches!(art, Art::Ready(_)) || near.contains(url.as_str()));
+        let near: HashSet<&str> = self.library.view[start.min(end)..end]
+            .iter()
+            .filter_map(|&index| self.library.games[index].art.as_deref())
+            .collect();
+        self.library
+            .art
+            .retain(|url, art| !matches!(art, Art::Ready(_)) || near.contains(url.as_str()));
     }
 
     /// Developer aid: the library with sample games and no core. The covers come from
@@ -854,25 +1465,60 @@ impl App {
             art: Some(format!("{images}/{folder}/game_box_art.jpg")),
             genres: genres.iter().map(|g| (*g).to_owned()).collect(),
             search_text: format!("{} {}", title, genres.join(" ")).to_lowercase(),
-            variants: vec![account::Variant { id: "1".into(), store: "STEAM".into(), selected: true, in_library: true, hdr, ..Default::default() }],
+            variants: vec![account::Variant {
+                id: "1".into(),
+                store: "STEAM".into(),
+                selected: true,
+                in_library: true,
+                hdr,
+                ..Default::default()
+            }],
             ..Default::default()
         };
         self.user = "Player One".into();
         self.library.set_games(vec![
             sample("Cyberpunk 2077", "cyberpunk-2077", &["ACTION", "RPG"], true),
             sample("Fortnite", "fortnite", &["ACTION", "SHOOTER"], false),
-            sample("Baldur's Gate 3", "baldurs-gate-3", &["RPG", "STRATEGY"], false),
+            sample(
+                "Baldur's Gate 3",
+                "baldurs-gate-3",
+                &["RPG", "STRATEGY"],
+                false,
+            ),
             sample("Forza Horizon 5", "forza-horizon-5", &["RACING"], true),
-            sample("Satisfactory", "satisfactory", &["SIMULATION", "INDIE"], false),
-            sample("Against the Storm", "against-the-storm", &["STRATEGY", "INDIE"], false),
+            sample(
+                "Satisfactory",
+                "satisfactory",
+                &["SIMULATION", "INDIE"],
+                false,
+            ),
+            sample(
+                "Against the Storm",
+                "against-the-storm",
+                &["STRATEGY", "INDIE"],
+                false,
+            ),
             sample("Diablo® IV", "diablo-iv", &["ACTION", "RPG"], true),
             sample("Teardown", "teardown", &["ACTION", "INDIE"], false),
             sample("Alan Wake 2", "alan-wake-2", &["ACTION", "ADVENTURE"], true),
-            sample("Stardew Valley", "stardew-valley", &["SIMULATION", "INDIE"], false),
+            sample(
+                "Stardew Valley",
+                "stardew-valley",
+                &["SIMULATION", "INDIE"],
+                false,
+            ),
             sample("Counter-Strike 2", "counter-strike-2", &["SHOOTER"], false),
-            sample("Hollow Knight", "hollow-knight", &["ADVENTURE", "INDIE"], false),
+            sample(
+                "Hollow Knight",
+                "hollow-knight",
+                &["ADVENTURE", "INDIE"],
+                false,
+            ),
         ]);
-        self.library.set_genre_names(HashMap::from([("RPG".to_owned(), "Role-Playing".to_owned())]));
+        self.library.set_genre_names(HashMap::from([(
+            "RPG".to_owned(),
+            "Role-Playing".to_owned(),
+        )]));
         if genre_menu {
             self.library.focus = Focus::Toolbar(1);
             self.library.genre_menu = Some(0);
@@ -886,13 +1532,45 @@ pub(super) fn button(p: &mut Painter, window: &mut Window, rect: Rect, label: &s
 }
 
 fn pill(p: &mut Painter, window: &mut Window, rect: Rect, label: &str, focused: bool, size: f32) {
+    pill_theme(p, window, rect, label, focused, size, ACCENT);
+}
+
+fn button_theme(
+    p: &mut Painter,
+    window: &mut Window,
+    rect: Rect,
+    label: &str,
+    focused: bool,
+    accent: Rgba,
+) {
+    pill_theme(p, window, rect, label, focused, 28.0, accent);
+}
+
+fn pill_theme(
+    p: &mut Painter,
+    window: &mut Window,
+    rect: Rect,
+    label: &str,
+    focused: bool,
+    size: f32,
+    accent: Rgba,
+) {
     let radius = rect.h / 2.0;
     if focused {
-        p.halo(window, rect, radius, 4.0, ACCENT);
+        p.halo(window, rect, radius, 4.0, accent);
     }
-    p.round_rect(window, rect, radius, if focused { ACCENT } else { BUTTON });
+    p.round_rect(window, rect, radius, if focused { accent } else { BUTTON });
     let color = if focused { ON_ACCENT } else { TEXT };
-    p.text(window, label, rect.x + rect.w / 2.0, text_top(rect, size), size, color, true, Align::Center);
+    p.text(
+        window,
+        label,
+        rect.x + rect.w / 2.0,
+        text_top(rect, size),
+        size,
+        color,
+        true,
+        Align::Center,
+    );
 }
 
 /// The top of `size` text centred in `rect`'s height (14 for 28 in a 60 high button).
@@ -902,15 +1580,56 @@ fn text_top(rect: Rect, size: f32) -> f32 {
 
 /// A round button showing `icon`, in `color` until focused, widened to a pill when it has a
 /// `label` beside the icon.
-fn icon_button(p: &mut Painter, window: &mut Window, rect: Rect, icon: Icon, label: &str, focused: bool, color: Rgba) {
+fn icon_button(
+    p: &mut Painter,
+    window: &mut Window,
+    rect: Rect,
+    icon: Icon,
+    label: &str,
+    focused: bool,
+    color: Rgba,
+) {
+    icon_button_theme(p, window, rect, icon, label, focused, color, ACCENT);
+}
+
+fn icon_button_theme(
+    p: &mut Painter,
+    window: &mut Window,
+    rect: Rect,
+    icon: Icon,
+    label: &str,
+    focused: bool,
+    color: Rgba,
+    accent: Rgba,
+) {
     if focused {
-        p.halo(window, rect, 30.0, 4.0, ACCENT);
+        p.halo(window, rect, 30.0, 4.0, accent);
     }
-    p.round_rect(window, rect, 30.0, if focused { ACCENT } else { BUTTON });
-    let (icon_color, text_color) = if focused { (ON_ACCENT, ON_ACCENT) } else { (color, TEXT) };
-    p.icon(window, icon, rect.x + 30.0, rect.y + rect.h / 2.0, 32.0, icon_color);
+    p.round_rect(window, rect, 30.0, if focused { accent } else { BUTTON });
+    let (icon_color, text_color) = if focused {
+        (ON_ACCENT, ON_ACCENT)
+    } else {
+        (color, TEXT)
+    };
+    p.icon(
+        window,
+        icon,
+        rect.x + 30.0,
+        rect.y + rect.h / 2.0,
+        32.0,
+        icon_color,
+    );
     if !label.is_empty() {
-        p.text(window, label, rect.x + 56.0, rect.y + 14.0, 28.0, text_color, true, Align::Left);
+        p.text(
+            window,
+            label,
+            rect.x + 56.0,
+            rect.y + 14.0,
+            28.0,
+            text_color,
+            true,
+            Align::Left,
+        );
     }
 }
 
@@ -919,7 +1638,16 @@ fn hdr_badge(p: &mut Painter, window: &mut Window, tile: Rect) {
     let badge = Rect::new(tile.x + tile.w - 76.0, tile.y + 14.0, 62.0, 32.0);
     p.halo(window, badge, 8.0, 2.0, TEXT);
     p.round_rect(window, badge, 8.0, [14, 15, 18, 255]);
-    p.text(window, "HDR", badge.x + badge.w / 2.0, badge.y + 6.0, 19.0, TEXT, true, Align::Center);
+    p.text(
+        window,
+        "HDR",
+        badge.x + badge.w / 2.0,
+        badge.y + 6.0,
+        19.0,
+        TEXT,
+        true,
+        Align::Center,
+    );
 }
 
 #[cfg(test)]
@@ -938,7 +1666,9 @@ mod tests {
     }
 
     fn library(games: Vec<Game>) -> Library {
-        let mut library = Library::new(std::env::temp_dir().join(format!("gfn-library-view-test-{}.json", std::process::id())));
+        let mut library = Library::new(
+            std::env::temp_dir().join(format!("gfn-library-view-test-{}.json", std::process::id())),
+        );
         library.sort = Sort::Recent;
         library.set_games(games);
         library
@@ -946,17 +1676,38 @@ mod tests {
 
     #[test]
     fn search_needs_every_word_and_combines_with_the_genre() {
-        let games = vec![game("Portal 2", &["PUZZLE"]), game("Half-Life 2", &["SHOOTER"]), game("Portal", &["PUZZLE", "SHOOTER"])];
+        let games = vec![
+            game("Portal 2", &["PUZZLE"]),
+            game("Half-Life 2", &["SHOOTER"]),
+            game("Portal", &["PUZZLE", "SHOOTER"]),
+        ];
         assert_eq!(view(&games, "portal", None, Sort::Recent, false), [0, 2]);
-        assert_eq!(view(&games, "  PORTAL valve ", None, Sort::Recent, false), [0, 2]);
-        assert_eq!(view(&games, "portal epic", None, Sort::Recent, false), Vec::<usize>::new());
-        assert_eq!(view(&games, "", Some("SHOOTER"), Sort::Recent, false), [1, 2]);
-        assert_eq!(view(&games, "portal", Some("SHOOTER"), Sort::Recent, false), [2]);
+        assert_eq!(
+            view(&games, "  PORTAL valve ", None, Sort::Recent, false),
+            [0, 2]
+        );
+        assert_eq!(
+            view(&games, "portal epic", None, Sort::Recent, false),
+            Vec::<usize>::new()
+        );
+        assert_eq!(
+            view(&games, "", Some("SHOOTER"), Sort::Recent, false),
+            [1, 2]
+        );
+        assert_eq!(
+            view(&games, "portal", Some("SHOOTER"), Sort::Recent, false),
+            [2]
+        );
     }
 
     #[test]
     fn title_order_ignores_case_and_keeps_equal_titles_in_played_order() {
-        let games = vec![game("b", &[]), game("A", &[]), game("a", &[]), game("C", &[])];
+        let games = vec![
+            game("b", &[]),
+            game("A", &[]),
+            game("a", &[]),
+            game("C", &[]),
+        ];
         assert_eq!(view(&games, "", None, Sort::Title, false), [1, 2, 0, 3]);
     }
 
@@ -988,8 +1739,19 @@ mod tests {
 
     #[test]
     fn genres_are_counted_over_the_library_most_games_first() {
-        let games = vec![game("1", &["RPG", "ACTION"]), game("2", &["ACTION", "ACTION"]), game("3", &["INDIE"])];
-        assert_eq!(genre_counts(&games), [("ACTION".to_owned(), 2), ("INDIE".to_owned(), 1), ("RPG".to_owned(), 1)]);
+        let games = vec![
+            game("1", &["RPG", "ACTION"]),
+            game("2", &["ACTION", "ACTION"]),
+            game("3", &["INDIE"]),
+        ];
+        assert_eq!(
+            genre_counts(&games),
+            [
+                ("ACTION".to_owned(), 2),
+                ("INDIE".to_owned(), 1),
+                ("RPG".to_owned(), 1)
+            ]
+        );
         let mut library = library(games);
         library.type_text("3");
         assert_eq!(library.genre_rows()[0], (None, 3));
@@ -1003,7 +1765,11 @@ mod tests {
 
     #[test]
     fn the_selected_game_stays_selected_while_the_view_changes() {
-        let mut library = library(vec![game("Portal 2", &[]), game("Half-Life 2", &[]), game("Portal", &[])]);
+        let mut library = library(vec![
+            game("Portal 2", &[]),
+            game("Half-Life 2", &[]),
+            game("Portal", &[]),
+        ]);
         library.selected = 2;
         library.type_text("portal");
         assert_eq!(library.view, [0, 2]);
@@ -1031,13 +1797,20 @@ mod tests {
 
     #[test]
     fn the_genre_menu_applies_the_focused_row() {
-        let mut library = library(vec![game("1", &["RPG"]), game("2", &["ACTION"]), game("3", &["ACTION"])]);
+        let mut library = library(vec![
+            game("1", &["RPG"]),
+            game("2", &["ACTION"]),
+            game("3", &["ACTION"]),
+        ]);
         library.focus = Focus::Toolbar(1);
         library.nav(Nav::Select);
         assert_eq!(library.genre_menu, Some(0));
         library.nav(Nav::Down);
         library.nav(Nav::Select);
-        assert_eq!((library.genre.as_deref(), library.view.clone()), (Some("ACTION"), vec![1, 2]));
+        assert_eq!(
+            (library.genre.as_deref(), library.view.clone()),
+            (Some("ACTION"), vec![1, 2])
+        );
         assert_eq!(library.play(), None);
         library.nav(Nav::Select);
         assert_eq!(library.genre_menu, Some(1));
@@ -1054,7 +1827,8 @@ mod tests {
 
     #[test]
     fn the_sort_order_is_remembered() {
-        let prefs = std::env::temp_dir().join(format!("gfn-library-sort-test-{}.json", std::process::id()));
+        let prefs =
+            std::env::temp_dir().join(format!("gfn-library-sort-test-{}.json", std::process::id()));
         let _ = std::fs::remove_file(&prefs);
         let mut library = Library::new(prefs.clone());
         library.set_games(vec![game("b", &[]), game("a", &[])]);

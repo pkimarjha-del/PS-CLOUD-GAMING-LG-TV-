@@ -32,7 +32,10 @@ pub enum Message {
     /// not leave a backlog of tiles that were only passed over.
     Visible(HashSet<String>),
     /// From the core's `artwork.ready` event; `None` when the download failed.
-    Ready { url: String, path: Option<String> },
+    Ready {
+        url: String,
+        path: Option<String>,
+    },
 }
 
 const RETRY: Duration = Duration::from_millis(750);
@@ -48,7 +51,9 @@ pub fn sized(url: &str, width: u32) -> String {
     }
     match url.find(";w=") {
         Some(at) => {
-            let digits = url[at + 3..].find(|c: char| !c.is_ascii_digit()).map_or(url.len(), |end| at + 3 + end);
+            let digits = url[at + 3..]
+                .find(|c: char| !c.is_ascii_digit())
+                .map_or(url.len(), |end| at + 3 + end);
             format!("{};w={width}{}", &url[..at], &url[digits..])
         }
         None => format!("{url};w={width}"),
@@ -84,7 +89,10 @@ impl Pending {
     }
 
     fn next(&mut self) -> Option<Job> {
-        let (due, later): (Vec<_>, Vec<_>) = self.retry.drain(..).partition(|(at, _)| at.elapsed() >= RETRY);
+        let (due, later): (Vec<_>, Vec<_>) = self
+            .retry
+            .drain(..)
+            .partition(|(at, _)| at.elapsed() >= RETRY);
         self.retry = later;
         self.queue.extend(due.into_iter().map(|(_, job)| job));
         self.queue.pop_front()
@@ -101,7 +109,11 @@ pub fn spawn(core: Arc<CoreClient>, messages: Receiver<Message>, updates: Update
         loop {
             // Every message is read before each job, so a scroll's Visible lands before the
             // jobs it makes stale are worked on.
-            let first = match messages.recv_timeout(if pending.idle() { RETRY } else { Duration::ZERO }) {
+            let first = match messages.recv_timeout(if pending.idle() {
+                RETRY
+            } else {
+                Duration::ZERO
+            }) {
                 Ok(message) => Some(message),
                 Err(RecvTimeoutError::Timeout) => None,
                 Err(RecvTimeoutError::Disconnected) => return,
@@ -122,25 +134,45 @@ pub fn spawn(core: Arc<CoreClient>, messages: Receiver<Message>, updates: Update
             }
             let Some(job) = pending.next() else { continue };
             if job.url.starts_with(MICROSOFT_IMAGE_PREFIX) {
-                let pixels = download_store_image(&job.url)
-                    .and_then(|bytes| decode(&bytes, &job));
-                if updates.send(Update::Art { url: job.url, pixels }).is_err() {
+                let pixels = download_store_image(&job.url).and_then(|bytes| decode(&bytes, &job));
+                if updates
+                    .send(Update::Art {
+                        url: job.url,
+                        pixels,
+                    })
+                    .is_err()
+                {
                     return;
                 }
                 continue;
             }
-            let resolved = match core.request("artwork.resolve", json!({"url": job.url}), Duration::from_secs(10)) {
+            let resolved = match core.request(
+                "artwork.resolve",
+                json!({"url": job.url}),
+                Duration::from_secs(10),
+            ) {
                 Ok(resolved) => resolved,
                 Err(error) => {
                     eprintln!("artwork.resolve: {error}");
-                    let _ = updates.send(Update::Art { url: job.url, pixels: None });
+                    let _ = updates.send(Update::Art {
+                        url: job.url,
+                        pixels: None,
+                    });
                     continue;
                 }
             };
             match resolved["status"].as_str() {
                 Some("ready") => {
-                    let pixels = resolved["filePath"].as_str().and_then(|path| load(path, &job));
-                    if updates.send(Update::Art { url: job.url, pixels }).is_err() {
+                    let pixels = resolved["filePath"]
+                        .as_str()
+                        .and_then(|path| load(path, &job));
+                    if updates
+                        .send(Update::Art {
+                            url: job.url,
+                            pixels,
+                        })
+                        .is_err()
+                    {
                         return;
                     }
                 }
@@ -148,16 +180,26 @@ pub fn spawn(core: Arc<CoreClient>, messages: Receiver<Message>, updates: Update
                     pending.waiting.insert(job.url.clone(), job);
                 }
                 // A saturated download queue is temporary; ask again shortly.
-                _ if matches!(resolved["fallbackReason"].as_str(), Some("queue-full" | "retry-later")) => {
+                _ if matches!(
+                    resolved["fallbackReason"].as_str(),
+                    Some("queue-full" | "retry-later")
+                ) =>
+                {
                     pending.retry.push((Instant::now(), job));
                 }
                 _ => {
-                    let _ = updates.send(Update::Art { url: job.url, pixels: None });
+                    let _ = updates.send(Update::Art {
+                        url: job.url,
+                        pixels: None,
+                    });
                 }
             }
         }
     };
-    if let Err(error) = std::thread::Builder::new().name("gfn-artwork".into()).spawn(worker) {
+    if let Err(error) = std::thread::Builder::new()
+        .name("gfn-artwork".into())
+        .spawn(worker)
+    {
         eprintln!("artwork thread: {error}");
     }
 }
@@ -168,13 +210,22 @@ pub fn spawn_files(messages: Receiver<Message>, updates: Updates) {
         for message in messages {
             if let Message::Want(job) = message {
                 let path = job.url.split(';').next().unwrap_or_default().to_owned();
-                if updates.send(Update::Art { pixels: load(&path, &job), url: job.url }).is_err() {
+                if updates
+                    .send(Update::Art {
+                        pixels: load(&path, &job),
+                        url: job.url,
+                    })
+                    .is_err()
+                {
                     return;
                 }
             }
         }
     };
-    if let Err(error) = std::thread::Builder::new().name("gfn-artwork".into()).spawn(worker) {
+    if let Err(error) = std::thread::Builder::new()
+        .name("gfn-artwork".into())
+        .spawn(worker)
+    {
         eprintln!("artwork thread: {error}");
     }
 }
@@ -194,7 +245,8 @@ fn download_store_image(url: &str) -> Option<Vec<u8>> {
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .timeout_global(Some(Duration::from_secs(15)))
         .user_agent("gfn-webos Xbox artwork")
-        .build().into();
+        .build()
+        .into();
     let mut response = match agent.get(url).call() {
         Ok(response) => response,
         Err(error) => {
@@ -202,7 +254,12 @@ fn download_store_image(url: &str) -> Option<Vec<u8>> {
             return None;
         }
     };
-    match response.body_mut().with_config().limit(MAX_STORE_IMAGE).read_to_vec() {
+    match response
+        .body_mut()
+        .with_config()
+        .limit(MAX_STORE_IMAGE)
+        .read_to_vec()
+    {
         Ok(bytes) => Some(bytes),
         Err(error) => {
             eprintln!("Xbox cover {url}: {error}");
@@ -225,7 +282,13 @@ fn decode(bytes: &[u8], job: &Job) -> Option<Pixels> {
     let scale = (width as f32 / src_w as f32).max(height as f32 / src_h as f32);
     let crop_w = ((width as f32 / scale).round() as u32).clamp(1, src_w);
     let crop_h = ((height as f32 / scale).round() as u32).clamp(1, src_h);
-    let cropped = image::imageops::crop_imm(&decoded, (src_w - crop_w) / 2, (src_h - crop_h) / 2, crop_w, crop_h);
+    let cropped = image::imageops::crop_imm(
+        &decoded,
+        (src_w - crop_w) / 2,
+        (src_h - crop_h) / 2,
+        crop_w,
+        crop_h,
+    );
     // Sized images from NVIDIA's server usually arrive at exactly this size; a 1080p resize pass
     // costs the TV's CPU noticeably for nothing.
     let mut rgba = if (crop_w, crop_h) == (width, height) {
@@ -234,7 +297,11 @@ fn decode(bytes: &[u8], job: &Job) -> Option<Pixels> {
         image::imageops::resize(&cropped.to_image(), width, height, FilterType::Triangle).into_raw()
     };
     round_corners(&mut rgba, width, height, job.radius);
-    Some(Pixels { width, height, rgba })
+    Some(Pixels {
+        width,
+        height,
+        rgba,
+    })
 }
 
 fn round_corners(rgba: &mut [u8], width: u32, height: u32, radius: u32) {
@@ -244,7 +311,12 @@ fn round_corners(rgba: &mut [u8], width: u32, height: u32, radius: u32) {
         for x in 0..radius {
             let (dx, dy) = (r - x as f32 - 0.5, r - y as f32 - 0.5);
             let coverage = (r - (dx * dx + dy * dy).sqrt() + 0.5).clamp(0.0, 1.0);
-            for (cx, cy) in [(x, y), (width - 1 - x, y), (x, height - 1 - y), (width - 1 - x, height - 1 - y)] {
+            for (cx, cy) in [
+                (x, y),
+                (width - 1 - x, y),
+                (x, height - 1 - y),
+                (width - 1 - x, height - 1 - y),
+            ] {
                 let alpha = &mut rgba[((cy * width + cx) * 4 + 3) as usize];
                 *alpha = (f32::from(*alpha) * coverage).round() as u8;
             }
@@ -257,7 +329,12 @@ mod tests {
     use super::*;
 
     fn job(url: &str) -> Job {
-        Job { url: url.into(), width: 1, height: 1, radius: 0 }
+        Job {
+            url: url.into(),
+            width: 1,
+            height: 1,
+            radius: 0,
+        }
     }
 
     #[test]
@@ -269,7 +346,9 @@ mod tests {
         pending.waiting.insert("w".into(), job("w"));
         pending.keep_only(&HashSet::from(["c".to_owned(), "x".to_owned()]));
         pending.want(job("x"));
-        let order: Vec<String> = std::iter::from_fn(|| pending.next()).map(|job| job.url).collect();
+        let order: Vec<String> = std::iter::from_fn(|| pending.next())
+            .map(|job| job.url)
+            .collect();
         assert_eq!(order, ["c", "x"]);
         assert!(pending.waiting.is_empty());
     }
@@ -277,10 +356,19 @@ mod tests {
     #[test]
     fn image_server_urls_get_the_width_asked_for() {
         let base = "https://img.nvidiagrid.net/apps/1/ZZ/HERO_IMAGE_1.jpg";
-        assert_eq!(sized(&format!("{base};f=jpg;w=1200"), 1920), format!("{base};f=jpg;w=1920"));
-        assert_eq!(sized(&format!("{base};w=900;f=jpg"), 320), format!("{base};w=320;f=jpg"));
+        assert_eq!(
+            sized(&format!("{base};f=jpg;w=1200"), 1920),
+            format!("{base};f=jpg;w=1920")
+        );
+        assert_eq!(
+            sized(&format!("{base};w=900;f=jpg"), 320),
+            format!("{base};w=320;f=jpg")
+        );
         assert_eq!(sized(base, 320), format!("{base};w=320"));
-        assert_eq!(sized("https://example.com/a.jpg;w=10", 320), "https://example.com/a.jpg;w=10");
+        assert_eq!(
+            sized("https://example.com/a.jpg;w=10", 320),
+            "https://example.com/a.jpg;w=10"
+        );
     }
 
     #[test]

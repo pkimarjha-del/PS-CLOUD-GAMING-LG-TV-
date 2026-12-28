@@ -190,7 +190,9 @@ mod tests {
         let store = PersistentTokenStore::open(&path).unwrap();
         store.save_msa_token("msa").unwrap();
         store.save_refresh_token("refresh").unwrap();
-        store.save_catalog(serde_json::json!([{"id":"cloud-title","claimed":true}])).unwrap();
+        store
+            .save_catalog(serde_json::json!([{"id":"cloud-title","claimed":true}]))
+            .unwrap();
         store
             .save_stream_tokens(&StreamTokens {
                 xcloud_token: "cloud-token".into(),

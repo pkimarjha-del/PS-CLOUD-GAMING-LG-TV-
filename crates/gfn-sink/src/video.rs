@@ -1,11 +1,13 @@
 use std::collections::VecDeque;
-use std::sync::mpsc::{Sender, channel};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use opennow_streamer_platform_webos::{EncodedFrame, MediaFeedback, MediaStreamConfig, PushOutcome};
+use opennow_streamer_platform_webos::{
+    EncodedFrame, MediaFeedback, MediaStreamConfig, PushOutcome,
+};
 
 use crate::{Decoded, DecoderFactory, VideoDecoder};
 
@@ -40,7 +42,13 @@ pub struct VideoStatsWindow {
 impl VideoStats {
     pub fn take(&self) -> VideoStatsWindow {
         let decoded = self.decoded.swap(0, Ordering::Relaxed);
-        let per_frame = |ns: u64| if decoded == 0 { 0.0 } else { ns as f64 / decoded as f64 / 1e6 };
+        let per_frame = |ns: u64| {
+            if decoded == 0 {
+                0.0
+            } else {
+                ns as f64 / decoded as f64 / 1e6
+            }
+        };
         VideoStatsWindow {
             decoded,
             decode_avg_ms: per_frame(self.decode_ns.swap(0, Ordering::Relaxed)),
@@ -79,16 +87,26 @@ struct Shared {
 
 impl Shared {
     fn lock(&self) -> std::sync::MutexGuard<'_, State> {
-        self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+        self.state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     fn request_keyframe(&self, mid: &str, reason: &str) {
-        let _ = self.feedback.send(MediaFeedback::RequestKeyframe { mid: mid.to_owned(), reason: reason.to_owned() });
+        let _ = self.feedback.send(MediaFeedback::RequestKeyframe {
+            mid: mid.to_owned(),
+            reason: reason.to_owned(),
+        });
     }
 
     fn dropped(&self, count: usize) {
-        self.stats.dropped.fetch_add(count as u64, Ordering::Relaxed);
-        let _ = self.feedback.send(MediaFeedback::QueueDropped { media: "video", count });
+        self.stats
+            .dropped
+            .fetch_add(count as u64, Ordering::Relaxed);
+        let _ = self.feedback.send(MediaFeedback::QueueDropped {
+            media: "video",
+            count,
+        });
     }
 }
 
@@ -106,7 +124,10 @@ impl VideoPipeline {
         stats: Arc<VideoStats>,
     ) -> Result<Self, String> {
         let shared = Arc::new(Shared {
-            state: Mutex::new(State { awaiting_keyframe: true, ..State::default() }),
+            state: Mutex::new(State {
+                awaiting_keyframe: true,
+                ..State::default()
+            }),
             wake: Condvar::new(),
             feedback,
             capacity: queue_capacity(config.fps),
@@ -128,7 +149,10 @@ impl VideoPipeline {
             })
             .map_err(|e| e.to_string())?;
         match ready_rx.recv() {
-            Ok(Ok(())) => Ok(Self { shared, worker: Mutex::new(Some(worker)) }),
+            Ok(Ok(())) => Ok(Self {
+                shared,
+                worker: Mutex::new(Some(worker)),
+            }),
             Ok(Err(error)) => {
                 let _ = worker.join();
                 Err(error)
@@ -148,7 +172,8 @@ impl VideoPipeline {
         let mut outcome = PushOutcome::Queued;
         if !frame.contiguous && !frame.keyframe && !state.awaiting_keyframe {
             state.awaiting_keyframe = true;
-            self.shared.request_keyframe(&frame.mid, "compressed video discontinuity");
+            self.shared
+                .request_keyframe(&frame.mid, "compressed video discontinuity");
         }
         if state.frames.len() >= self.shared.capacity {
             let evicted = state.frames.len() + 1 - self.shared.capacity;
@@ -156,12 +181,16 @@ impl VideoPipeline {
             self.shared.dropped(evicted);
             if !state.awaiting_keyframe {
                 state.awaiting_keyframe = true;
-                self.shared.request_keyframe(&frame.mid, "video queue overflow");
+                self.shared
+                    .request_keyframe(&frame.mid, "video queue overflow");
             }
             outcome = PushOutcome::DroppedOldest;
         }
         state.frames.push_back((frame, Instant::now()));
-        self.shared.stats.depth_max.fetch_max(state.frames.len() as u64, Ordering::Relaxed);
+        self.shared
+            .stats
+            .depth_max
+            .fetch_max(state.frames.len() as u64, Ordering::Relaxed);
         drop(state);
         self.shared.wake.notify_one();
         outcome
@@ -186,7 +215,11 @@ impl VideoPipeline {
     pub fn stop(&self) {
         self.shared.lock().stopped = true;
         self.shared.wake.notify_all();
-        let worker = self.worker.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take();
+        let worker = self
+            .worker
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
         if let Some(worker) = worker {
             let _ = worker.join();
         }
@@ -234,7 +267,10 @@ fn run(
                     state.awaiting_keyframe = false;
                     break (frame, queued_at);
                 }
-                state = shared.wake.wait(state).unwrap_or_else(std::sync::PoisonError::into_inner);
+                state = shared
+                    .wake
+                    .wait(state)
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
             }
         };
         if crate::backgrounded() {
@@ -245,7 +281,8 @@ fn run(
             continue;
         }
         if decoder.is_none() {
-            let (since, _) = broken.get_or_insert_with(|| (Instant::now(), "decoder closed in background".into()));
+            let (since, _) = broken
+                .get_or_insert_with(|| (Instant::now(), "decoder closed in background".into()));
             let since = *since;
             if last_reopen.is_some_and(|at| at.elapsed() < REOPEN_RETRY) {
                 continue;
@@ -261,7 +298,9 @@ fn run(
                     if since.elapsed() >= REOPEN_GIVE_UP {
                         let cause = broken.take().map(|(_, cause)| cause).unwrap_or_default();
                         let message = format!("{cause}; reopening failed: {message}");
-                        let _ = shared.feedback.send(MediaFeedback::DecoderError { codec, message });
+                        let _ = shared
+                            .feedback
+                            .send(MediaFeedback::DecoderError { codec, message });
                     }
                     continue;
                 }
@@ -273,11 +312,16 @@ fn run(
             }
             shared.lock().awaiting_keyframe = false;
         }
-        let Some(active) = decoder.as_mut() else { continue };
+        let Some(active) = decoder.as_mut() else {
+            continue;
+        };
         let decode_started = Instant::now();
         let decoded = active.decode(&frame);
         let nanos = |d: std::time::Duration| u64::try_from(d.as_nanos()).unwrap_or(u64::MAX);
-        shared.stats.record(nanos(decode_started - queued_at), nanos(decode_started.elapsed()));
+        shared.stats.record(
+            nanos(decode_started - queued_at),
+            nanos(decode_started.elapsed()),
+        );
         match decoded {
             Ok(Decoded::Skipped) => {
                 shared.dropped(1);
@@ -306,7 +350,9 @@ fn run(
         }
         if !started && active.presented_frames() > 0 {
             started = true;
-            let _ = shared.feedback.send(MediaFeedback::PlaybackStarted { backend });
+            let _ = shared
+                .feedback
+                .send(MediaFeedback::PlaybackStarted { backend });
         }
     }
 }
@@ -329,7 +375,9 @@ mod tests {
             self.0.lock().unwrap().push(frame.frame_index.unwrap());
             self.1.fetch_add(1, Ordering::Relaxed);
             let (open, changed) = &*self.2;
-            let _open = changed.wait_while(open.lock().unwrap(), |open| !*open).unwrap();
+            let _open = changed
+                .wait_while(open.lock().unwrap(), |open| !*open)
+                .unwrap();
             Ok(Decoded::Accepted)
         }
         fn presented_frames(&self) -> u64 {
@@ -351,15 +399,29 @@ mod tests {
         }
     }
 
-    fn gated_pipeline(fps: u32, gate: Gate) -> (VideoPipeline, Arc<Mutex<Vec<u32>>>, Receiver<MediaFeedback>) {
+    fn gated_pipeline(
+        fps: u32,
+        gate: Gate,
+    ) -> (VideoPipeline, Arc<Mutex<Vec<u32>>>, Receiver<MediaFeedback>) {
         let decoded = Arc::new(Mutex::new(Vec::new()));
         let sink = Arc::clone(&decoded);
         let factory: Arc<DecoderFactory> = Arc::new(move |_| {
-            Ok(Box::new(Recorder(Arc::clone(&sink), Arc::new(AtomicU64::new(0)), Arc::clone(&gate))) as Box<dyn VideoDecoder>)
+            Ok(Box::new(Recorder(
+                Arc::clone(&sink),
+                Arc::new(AtomicU64::new(0)),
+                Arc::clone(&gate),
+            )) as Box<dyn VideoDecoder>)
         });
         let (tx, rx) = channel();
-        let config = MediaStreamConfig { fps, ..MediaStreamConfig::default() };
-        (VideoPipeline::start("test", &config, factory, tx, Arc::default()).unwrap(), decoded, rx)
+        let config = MediaStreamConfig {
+            fps,
+            ..MediaStreamConfig::default()
+        };
+        (
+            VideoPipeline::start("test", &config, factory, tx, Arc::default()).unwrap(),
+            decoded,
+            rx,
+        )
     }
 
     fn pipeline(fps: u32) -> (VideoPipeline, Arc<Mutex<Vec<u32>>>, Receiver<MediaFeedback>) {
@@ -398,8 +460,15 @@ mod tests {
             })
             .collect();
         assert_eq!(acked, vec![2, 3]);
-        assert!(events.contains(&MediaFeedback::QueueDropped { media: "video", count: 1 }));
-        assert!(events.iter().any(|e| matches!(e, MediaFeedback::PlaybackStarted { backend: "test" })));
+        assert!(events.contains(&MediaFeedback::QueueDropped {
+            media: "video",
+            count: 1
+        }));
+        assert!(
+            events
+                .iter()
+                .any(|e| matches!(e, MediaFeedback::PlaybackStarted { backend: "test" }))
+        );
     }
 
     #[test]
@@ -415,7 +484,10 @@ mod tests {
         open(&gate);
         video.stop();
         let events: Vec<_> = feedback.try_iter().collect();
-        let requests = events.iter().filter(|e| matches!(e, MediaFeedback::RequestKeyframe { .. })).count();
+        let requests = events
+            .iter()
+            .filter(|e| matches!(e, MediaFeedback::RequestKeyframe { .. }))
+            .count();
         assert_eq!(requests, 1, "{events:?}");
         assert_eq!(video.push(frame(6, true)), PushOutcome::Closed);
     }
@@ -429,7 +501,11 @@ mod tests {
         gap.contiguous = false;
         video.push(gap);
         video.stop();
-        assert!(feedback.try_iter().any(|e| matches!(e, MediaFeedback::RequestKeyframe { .. })));
+        assert!(
+            feedback
+                .try_iter()
+                .any(|e| matches!(e, MediaFeedback::RequestKeyframe { .. }))
+        );
         assert_eq!(*decoded.lock().unwrap(), vec![1]);
     }
 
@@ -460,7 +536,14 @@ mod tests {
             Ok(Box::new(Failing(Arc::clone(&sink))) as Box<dyn VideoDecoder>)
         });
         let (tx, feedback) = channel();
-        let video = VideoPipeline::start("test", &MediaStreamConfig::default(), factory, tx, Arc::default()).unwrap();
+        let video = VideoPipeline::start(
+            "test",
+            &MediaStreamConfig::default(),
+            factory,
+            tx,
+            Arc::default(),
+        )
+        .unwrap();
         video.push(frame(1, true));
         settle(&decoded, 1);
         video.push(frame(2, false));
@@ -472,8 +555,18 @@ mod tests {
         assert_eq!(*decoded.lock().unwrap(), vec![1, 4, 5]);
         assert_eq!(opens.load(Ordering::Relaxed), 2);
         let events: Vec<_> = feedback.try_iter().collect();
-        assert!(!events.iter().any(|e| matches!(e, MediaFeedback::DecoderError { .. })), "{events:?}");
-        assert!(events.iter().any(|e| matches!(e, MediaFeedback::RequestKeyframe { .. })), "{events:?}");
+        assert!(
+            !events
+                .iter()
+                .any(|e| matches!(e, MediaFeedback::DecoderError { .. })),
+            "{events:?}"
+        );
+        assert!(
+            events
+                .iter()
+                .any(|e| matches!(e, MediaFeedback::RequestKeyframe { .. })),
+            "{events:?}"
+        );
     }
 
     #[test]

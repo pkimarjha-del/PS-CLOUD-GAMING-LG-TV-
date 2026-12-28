@@ -88,7 +88,12 @@ unsafe extern "C" {
         flags: u32,
         out: *mut CFTypeRef,
     ) -> OSStatus;
-    fn CMBlockBufferReplaceDataBytes(source: *const c_void, block: CFTypeRef, offset: usize, length: usize) -> OSStatus;
+    fn CMBlockBufferReplaceDataBytes(
+        source: *const c_void,
+        block: CFTypeRef,
+        offset: usize,
+        length: usize,
+    ) -> OSStatus;
     fn CMSampleBufferCreateReady(
         allocator: CFTypeRef,
         data: CFTypeRef,
@@ -172,7 +177,11 @@ pub fn decoder_factory(slot: Arc<FrameSlot>) -> Arc<DecoderFactory> {
         };
         Ok(Box::new(VtDecoder {
             hevc,
-            output: Box::new(Output { slot: Arc::clone(&slot), decoded: 0, failed: false }),
+            output: Box::new(Output {
+                slot: Arc::clone(&slot),
+                decoded: 0,
+                failed: false,
+            }),
             parameter_sets: Vec::new(),
             format: None,
             session: None,
@@ -233,15 +242,32 @@ impl VideoDecoder for VtDecoder {
             let mut buffer = null();
             let size = sample.len();
             check(
-                CMSampleBufferCreateReady(kCFAllocatorDefault, block.0, format.0, 1, 0, null(), 1, &size, &mut buffer),
+                CMSampleBufferCreateReady(
+                    kCFAllocatorDefault,
+                    block.0,
+                    format.0,
+                    1,
+                    0,
+                    null(),
+                    1,
+                    &size,
+                    &mut buffer,
+                ),
                 "CMSampleBufferCreateReady",
             )?;
             let buffer = Owned(buffer);
             self.output.failed = false;
             let mut info = 0;
-            check(VTDecompressionSessionDecodeFrame(session.0, buffer.0, 0, null_mut(), &mut info), "DecodeFrame")?;
+            check(
+                VTDecompressionSessionDecodeFrame(session.0, buffer.0, 0, null_mut(), &mut info),
+                "DecodeFrame",
+            )?;
         }
-        if self.output.failed { Err("VideoToolbox rejected the access unit".into()) } else { Ok(Decoded::Accepted) }
+        if self.output.failed {
+            Err("VideoToolbox rejected the access unit".into())
+        } else {
+            Ok(Decoded::Accepted)
+        }
     }
 
     fn presented_frames(&self) -> u64 {
@@ -279,7 +305,11 @@ impl VtDecoder {
             check(status, "CMVideoFormatDescriptionCreate")?;
             let format = Owned(format);
             let nv12 = PIXEL_FORMAT_NV12;
-            let pixel_format = Owned::new(CFNumberCreate(kCFAllocatorDefault, CF_NUMBER_SINT32, (&raw const nv12).cast()))
+            let pixel_format = Owned::new(CFNumberCreate(
+                kCFAllocatorDefault,
+                CF_NUMBER_SINT32,
+                (&raw const nv12).cast(),
+            ))
             .ok_or("CFNumberCreate failed")?;
             let attributes = Owned::new(CFDictionaryCreate(
                 kCFAllocatorDefault,
@@ -296,7 +326,14 @@ impl VtDecoder {
             };
             let mut session = null();
             check(
-                VTDecompressionSessionCreate(kCFAllocatorDefault, format.0, null(), attributes.0, &record, &mut session),
+                VTDecompressionSessionCreate(
+                    kCFAllocatorDefault,
+                    format.0,
+                    null(),
+                    attributes.0,
+                    &record,
+                    &mut session,
+                ),
                 "VTDecompressionSessionCreate",
             )?;
             self.close();
@@ -350,13 +387,21 @@ extern "C" fn on_decoded(
 /// Copies an NV12 pixel buffer into the slot's I420 layout (the chroma plane is de-interleaved).
 unsafe fn copy_nv12(image: CFTypeRef) -> Option<OwnedYuv> {
     unsafe {
-        if CVPixelBufferGetPlaneCount(image) != 2 || CVPixelBufferLockBaseAddress(image, LOCK_READ_ONLY) != 0 {
+        if CVPixelBufferGetPlaneCount(image) != 2
+            || CVPixelBufferLockBaseAddress(image, LOCK_READ_ONLY) != 0
+        {
             return None;
         }
         CFRetain(image);
         let image = Owned(image);
-        let (width, height) = (CVPixelBufferGetWidthOfPlane(image.0, 0), CVPixelBufferGetHeightOfPlane(image.0, 0));
-        let (chroma_w, chroma_h) = (CVPixelBufferGetWidthOfPlane(image.0, 1), CVPixelBufferGetHeightOfPlane(image.0, 1));
+        let (width, height) = (
+            CVPixelBufferGetWidthOfPlane(image.0, 0),
+            CVPixelBufferGetHeightOfPlane(image.0, 0),
+        );
+        let (chroma_w, chroma_h) = (
+            CVPixelBufferGetWidthOfPlane(image.0, 1),
+            CVPixelBufferGetHeightOfPlane(image.0, 1),
+        );
         let luma_stride = CVPixelBufferGetBytesPerRowOfPlane(image.0, 0);
         let chroma_stride = CVPixelBufferGetBytesPerRowOfPlane(image.0, 1);
         let luma_base = CVPixelBufferGetBaseAddressOfPlane(image.0, 0);
@@ -364,17 +409,32 @@ unsafe fn copy_nv12(image: CFTypeRef) -> Option<OwnedYuv> {
         let frame = (!luma_base.is_null() && !chroma_base.is_null()).then(|| {
             let mut y = Vec::with_capacity(width * height);
             for row in 0..height {
-                y.extend_from_slice(std::slice::from_raw_parts(luma_base.add(row * luma_stride), width));
+                y.extend_from_slice(std::slice::from_raw_parts(
+                    luma_base.add(row * luma_stride),
+                    width,
+                ));
             }
-            let (mut u, mut v) = (Vec::with_capacity(chroma_w * chroma_h), Vec::with_capacity(chroma_w * chroma_h));
+            let (mut u, mut v) = (
+                Vec::with_capacity(chroma_w * chroma_h),
+                Vec::with_capacity(chroma_w * chroma_h),
+            );
             for row in 0..chroma_h {
-                let line = std::slice::from_raw_parts(chroma_base.add(row * chroma_stride), chroma_w * 2);
+                let line =
+                    std::slice::from_raw_parts(chroma_base.add(row * chroma_stride), chroma_w * 2);
                 for pair in line.chunks_exact(2) {
                     u.push(pair[0]);
                     v.push(pair[1]);
                 }
             }
-            OwnedYuv { width: width as u32, height: height as u32, y, u, v, y_stride: width, uv_stride: chroma_w }
+            OwnedYuv {
+                width: width as u32,
+                height: height as u32,
+                y,
+                u,
+                v,
+                y_stride: width,
+                uv_stride: chroma_w,
+            }
         });
         CVPixelBufferUnlockBaseAddress(image.0, LOCK_READ_ONLY);
         frame
@@ -399,13 +459,20 @@ unsafe fn create_block(data: &[u8]) -> Result<Owned, String> {
             "CMBlockBufferCreateWithMemoryBlock",
         )?;
         let block = Owned(block);
-        check(CMBlockBufferReplaceDataBytes(data.as_ptr().cast(), block.0, 0, data.len()), "CMBlockBufferReplaceDataBytes")?;
+        check(
+            CMBlockBufferReplaceDataBytes(data.as_ptr().cast(), block.0, 0, data.len()),
+            "CMBlockBufferReplaceDataBytes",
+        )?;
         Ok(block)
     }
 }
 
 fn check(status: OSStatus, call: &str) -> Result<(), String> {
-    if status == 0 { Ok(()) } else { Err(format!("{call} failed: OSStatus {status}")) }
+    if status == 0 {
+        Ok(())
+    } else {
+        Err(format!("{call} failed: OSStatus {status}"))
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -418,7 +485,11 @@ enum NalKind {
 
 fn nal_type(nal: &[u8], hevc: bool) -> u8 {
     let header = nal.first().copied().unwrap_or(0);
-    if hevc { (header >> 1) & 0x3f } else { header & 0x1f }
+    if hevc {
+        (header >> 1) & 0x3f
+    } else {
+        header & 0x1f
+    }
 }
 
 /// One set per type, ordered as the format description wants them (VPS, SPS, PPS).
@@ -426,7 +497,10 @@ fn merge_parameter_sets(cached: &[Vec<u8>], fresh: Vec<Vec<u8>>, hevc: bool) -> 
     let mut merged = cached.to_vec();
     for set in fresh {
         let kind = nal_type(&set, hevc);
-        match merged.iter_mut().find(|cached| nal_type(cached, hevc) == kind) {
+        match merged
+            .iter_mut()
+            .find(|cached| nal_type(cached, hevc) == kind)
+        {
             Some(cached) => *cached = set,
             None => merged.push(set),
         }
@@ -437,11 +511,15 @@ fn merge_parameter_sets(cached: &[Vec<u8>], fresh: Vec<Vec<u8>>, hevc: bool) -> 
 
 fn complete_parameter_sets(sets: &[Vec<u8>], hevc: bool) -> bool {
     let needed: &[u8] = if hevc { &[32, 33, 34] } else { &[7, 8] };
-    needed.iter().all(|&kind| sets.iter().any(|set| nal_type(set, hevc) == kind))
+    needed
+        .iter()
+        .all(|&kind| sets.iter().any(|set| nal_type(set, hevc) == kind))
 }
 
 fn nal_kind(nal: &[u8], hevc: bool) -> NalKind {
-    let Some(&header) = nal.first() else { return NalKind::Skip };
+    let Some(&header) = nal.first() else {
+        return NalKind::Skip;
+    };
     if hevc {
         match (header >> 1) & 0x3f {
             32..=34 => NalKind::ParameterSet,
@@ -469,7 +547,12 @@ fn nal_units(data: &[u8]) -> impl Iterator<Item = &[u8]> {
             i += 1;
         }
     }
-    let ends: Vec<usize> = starts.iter().skip(1).map(|&s| s - 3).chain(std::iter::once(data.len())).collect();
+    let ends: Vec<usize> = starts
+        .iter()
+        .skip(1)
+        .map(|&s| s - 3)
+        .chain(std::iter::once(data.len()))
+        .collect();
     starts.into_iter().zip(ends).map(move |(start, end)| {
         let mut end = end;
         // A four-byte start code leaves its leading zero on the previous unit.
@@ -486,11 +569,24 @@ mod tests {
 
     #[test]
     fn splits_annex_b_and_classifies_h264() {
-        let au = [0, 0, 0, 1, 0x67, 1, 2, 0, 0, 1, 0x68, 3, 0, 0, 0, 1, 0x09, 0xf0, 0, 0, 1, 0x65, 4, 5];
+        let au = [
+            0, 0, 0, 1, 0x67, 1, 2, 0, 0, 1, 0x68, 3, 0, 0, 0, 1, 0x09, 0xf0, 0, 0, 1, 0x65, 4, 5,
+        ];
         let units: Vec<&[u8]> = nal_units(&au).collect();
-        assert_eq!(units, vec![&[0x67, 1, 2][..], &[0x68, 3], &[0x09, 0xf0], &[0x65, 4, 5]]);
+        assert_eq!(
+            units,
+            vec![&[0x67, 1, 2][..], &[0x68, 3], &[0x09, 0xf0], &[0x65, 4, 5]]
+        );
         let kinds: Vec<NalKind> = units.iter().map(|n| nal_kind(n, false)).collect();
-        assert_eq!(kinds, vec![NalKind::ParameterSet, NalKind::ParameterSet, NalKind::Skip, NalKind::Slice]);
+        assert_eq!(
+            kinds,
+            vec![
+                NalKind::ParameterSet,
+                NalKind::ParameterSet,
+                NalKind::Skip,
+                NalKind::Slice
+            ]
+        );
     }
 
     #[test]
@@ -500,7 +596,10 @@ mod tests {
         assert_eq!(merged, vec![sps.clone(), new_pps.clone()]);
         assert!(complete_parameter_sets(&merged, false));
         assert!(!complete_parameter_sets(&[new_pps], false));
-        assert_eq!(merge_parameter_sets(&[], vec![vec![0x68, 1], sps.clone()], false)[0], sps);
+        assert_eq!(
+            merge_parameter_sets(&[], vec![vec![0x68, 1], sps.clone()], false)[0],
+            sps
+        );
     }
 
     #[test]
@@ -521,13 +620,25 @@ mod tests {
         let hevc = path.ends_with(".h265") || path.ends_with(".hevc");
         let data = std::fs::read(&path).unwrap();
         let is_aud = |at: usize| {
-            data[at..].starts_with(&[0, 0, 1]) && data.get(at + 3).is_some_and(|&h| nal_kind(&[h], hevc) == NalKind::Skip)
+            data[at..].starts_with(&[0, 0, 1])
+                && data
+                    .get(at + 3)
+                    .is_some_and(|&h| nal_kind(&[h], hevc) == NalKind::Skip)
         };
-        let mut cuts: Vec<usize> = (0..data.len().saturating_sub(4)).filter(|&i| is_aud(i)).collect();
+        let mut cuts: Vec<usize> = (0..data.len().saturating_sub(4))
+            .filter(|&i| is_aud(i))
+            .collect();
         cuts.push(data.len());
-        let codec = if hevc { MediaVideoCodec::H265 } else { MediaVideoCodec::H264 };
+        let codec = if hevc {
+            MediaVideoCodec::H265
+        } else {
+            MediaVideoCodec::H264
+        };
         let slot = Arc::new(FrameSlot::default());
-        let config = MediaStreamConfig { codec, ..MediaStreamConfig::default() };
+        let config = MediaStreamConfig {
+            codec,
+            ..MediaStreamConfig::default()
+        };
         let mut decoder = decoder_factory(Arc::clone(&slot))(&config).unwrap();
         let started = std::time::Instant::now();
         for (index, window) in cuts.windows(2).enumerate() {
@@ -542,12 +653,19 @@ mod tests {
                 contiguous: true,
                 ssrc: None,
             };
-            decoder.decode(&frame).unwrap_or_else(|e| panic!("access unit {index}: {e}"));
+            decoder
+                .decode(&frame)
+                .unwrap_or_else(|e| panic!("access unit {index}: {e}"));
         }
         let units = cuts.len() - 1;
         let per_frame = started.elapsed().as_secs_f64() * 1000.0 / units as f64;
         let picture = slot.take().expect("a decoded picture");
-        println!("{units} access units, {} decoded, {per_frame:.2} ms/frame, {}x{}", decoder.presented_frames(), picture.width, picture.height);
+        println!(
+            "{units} access units, {} decoded, {per_frame:.2} ms/frame, {}x{}",
+            decoder.presented_frames(),
+            picture.width,
+            picture.height
+        );
         assert_eq!(decoder.presented_frames(), units as u64);
         assert!(per_frame < 16.6, "slower than 60 fps");
     }
