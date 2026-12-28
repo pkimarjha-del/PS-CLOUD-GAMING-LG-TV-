@@ -8,8 +8,12 @@ use serde_json::{Value, json};
 
 use crate::TV;
 
-pub const RESOLUTIONS: [(&str, &str); 4] =
-    [("1280x720", "720p"), ("1920x1080", "1080p"), ("2560x1440", "1440p"), ("3840x2160", "4K")];
+pub const RESOLUTIONS: [(&str, &str); 4] = [
+    ("1280x720", "720p"),
+    ("1920x1080", "1080p"),
+    ("2560x1440", "1440p"),
+    ("3840x2160", "4K"),
+];
 pub const FRAME_RATES: [u32; 3] = [30, 60, 120];
 pub const BITRATES: [u32; 9] = [10, 15, 20, 25, 30, 40, 50, 60, 75];
 /// No "auto": the core starts an embedded stream with "auto" as H.264, which would hide H.265.
@@ -30,7 +34,10 @@ pub struct XboxStreamSettings {
 
 impl Default for XboxStreamSettings {
     fn default() -> Self {
-        Self { resolution: "p720".into(), fps: 60 }
+        Self {
+            resolution: "p720".into(),
+            fps: 60,
+        }
     }
 }
 
@@ -41,26 +48,41 @@ impl XboxStreamSettings {
 
     pub fn load(path: &Path) -> Self {
         let mut settings = Self::default();
-        let Some(stored) = std::fs::read(path).ok().and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok()) else {
+        let Some(stored) = std::fs::read(path)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+        else {
             return settings;
         };
-        if let Some(resolution) = stored["resolution"].as_str().filter(|r| XBOX_RESOLUTIONS.iter().any(|(v, _)| v == r)) {
+        if let Some(resolution) = stored["resolution"]
+            .as_str()
+            .filter(|r| XBOX_RESOLUTIONS.iter().any(|(v, _)| v == r))
+        {
             settings.resolution = resolution.to_owned();
         }
-        if let Some(fps) = stored["fps"].as_u64().and_then(|f| u32::try_from(f).ok()).filter(|f| XBOX_FRAME_RATES.contains(f)) {
+        if let Some(fps) = stored["fps"]
+            .as_u64()
+            .and_then(|f| u32::try_from(f).ok())
+            .filter(|f| XBOX_FRAME_RATES.contains(f))
+        {
             settings.fps = fps;
         }
         settings
     }
 
     pub fn save(&self, path: &Path) -> Result<(), String> {
-        let bytes = serde_json::to_vec_pretty(&json!({"resolution": self.resolution, "fps": self.fps}))
-            .map_err(|error| error.to_string())?;
+        let bytes =
+            serde_json::to_vec_pretty(&json!({"resolution": self.resolution, "fps": self.fps}))
+                .map_err(|error| error.to_string())?;
         std::fs::write(path, bytes).map_err(|error| format!("{}: {error}", path.display()))
     }
 
     pub fn dimensions(&self) -> (u32, u32) {
-        if self.resolution == "p1080" { (1920, 1080) } else { (1280, 720) }
+        if self.resolution == "p1080" {
+            (1920, 1080)
+        } else {
+            (1280, 720)
+        }
     }
 }
 
@@ -82,8 +104,19 @@ impl Default for StreamSettings {
         // at the core's 75 Mbps default; any scheduling hiccup then overflows it and frames are lost.
         let max_bitrate_mbps = if TV { 20 } else { 75 };
         // Only the OpenH264 fallback (non-macOS simulator) is limited to H.264.
-        let codec = if cfg!(all(feature = "sim", not(target_os = "macos"))) { "h264" } else { "h265" };
-        Self { resolution: "1920x1080".into(), fps: 60, max_bitrate_mbps, codec: codec.into(), hdr: false, player: "starfish".into() }
+        let codec = if cfg!(all(feature = "sim", not(target_os = "macos"))) {
+            "h264"
+        } else {
+            "h265"
+        };
+        Self {
+            resolution: "1920x1080".into(),
+            fps: 60,
+            max_bitrate_mbps,
+            codec: codec.into(),
+            hdr: false,
+            player: "starfish".into(),
+        }
     }
 }
 
@@ -95,19 +128,36 @@ impl StreamSettings {
     /// Unknown or damaged values fall back to the defaults one by one.
     pub fn load(path: &Path) -> Self {
         let mut settings = Self::default();
-        let Some(stored) = std::fs::read(path).ok().and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok()) else {
+        let Some(stored) = std::fs::read(path)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+        else {
             return settings;
         };
-        if let Some(resolution) = stored["resolution"].as_str().filter(|r| RESOLUTIONS.iter().any(|(v, _)| v == r)) {
+        if let Some(resolution) = stored["resolution"]
+            .as_str()
+            .filter(|r| RESOLUTIONS.iter().any(|(v, _)| v == r))
+        {
             settings.resolution = resolution.to_owned();
         }
-        if let Some(fps) = stored["fps"].as_u64().and_then(|f| u32::try_from(f).ok()).filter(|f| FRAME_RATES.contains(f)) {
+        if let Some(fps) = stored["fps"]
+            .as_u64()
+            .and_then(|f| u32::try_from(f).ok())
+            .filter(|f| FRAME_RATES.contains(f))
+        {
             settings.fps = fps;
         }
-        if let Some(rate) = stored["maxBitrateMbps"].as_u64().and_then(|r| u32::try_from(r).ok()).filter(|r| BITRATES.contains(r)) {
+        if let Some(rate) = stored["maxBitrateMbps"]
+            .as_u64()
+            .and_then(|r| u32::try_from(r).ok())
+            .filter(|r| BITRATES.contains(r))
+        {
             settings.max_bitrate_mbps = rate;
         }
-        if let Some(codec) = stored["codec"].as_str().filter(|c| CODECS.iter().any(|(v, _)| v == c)) {
+        if let Some(codec) = stored["codec"]
+            .as_str()
+            .filter(|c| CODECS.iter().any(|(v, _)| v == c))
+        {
             settings.codec = codec.to_owned();
         }
         settings.hdr = stored["hdr"].as_bool().unwrap_or(false) && settings.codec == "h265";
@@ -147,7 +197,10 @@ impl StreamSettings {
             ("enableHdr", json!(self.hdr)),
             // CloudMatch accepts HDR from a "Linux" client but never turns it on in the cloud PC;
             // presenting as Windows (a setting in our OpenNOW fork) gets a real HDR session.
-            ("reportedPlatform", json!(if self.hdr { "windows" } else { "auto" })),
+            (
+                "reportedPlatform",
+                json!(if self.hdr { "windows" } else { "auto" }),
+            ),
         ]
     }
 }
@@ -155,7 +208,11 @@ impl StreamSettings {
 /// Moves `current` one step through `choices`, stopping at either end.
 pub fn step<T: PartialEq + Copy>(choices: &[T], current: T, forward: bool) -> T {
     let index = choices.iter().position(|c| *c == current).unwrap_or(0);
-    let next = if forward { (index + 1).min(choices.len() - 1) } else { index.saturating_sub(1) };
+    let next = if forward {
+        (index + 1).min(choices.len() - 1)
+    } else {
+        index.saturating_sub(1)
+    };
     choices[next]
 }
 
@@ -168,8 +225,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("gfn-settings-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = StreamSettings::path(&dir);
-        let chosen =
-            StreamSettings {
+        let chosen = StreamSettings {
             resolution: "2560x1440".into(),
             fps: 120,
             max_bitrate_mbps: 40,
@@ -180,7 +236,11 @@ mod tests {
         chosen.save(&path).unwrap();
         assert_eq!(StreamSettings::load(&path), chosen);
 
-        std::fs::write(&path, r#"{"resolution":"999x1","fps":61,"maxBitrateMbps":40,"codec":"vp9"}"#).unwrap();
+        std::fs::write(
+            &path,
+            r#"{"resolution":"999x1","fps":61,"maxBitrateMbps":40,"codec":"vp9"}"#,
+        )
+        .unwrap();
         let loaded = StreamSettings::load(&path);
         assert_eq!(loaded.max_bitrate_mbps, 40);
         assert_eq!((loaded.resolution.as_str(), loaded.fps), ("1920x1080", 60));
@@ -200,12 +260,18 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("gfn-xbox-settings-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = XboxStreamSettings::path(&dir);
-        let chosen = XboxStreamSettings { resolution: "p1080".into(), fps: 30 };
+        let chosen = XboxStreamSettings {
+            resolution: "p1080".into(),
+            fps: 30,
+        };
         chosen.save(&path).unwrap();
         assert_eq!(XboxStreamSettings::load(&path), chosen);
 
         std::fs::write(&path, r#"{"resolution":"p4k","fps":120}"#).unwrap();
-        assert_eq!(XboxStreamSettings::load(&path), XboxStreamSettings::default());
+        assert_eq!(
+            XboxStreamSettings::load(&path),
+            XboxStreamSettings::default()
+        );
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

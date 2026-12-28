@@ -10,12 +10,25 @@ use std::sync::mpsc::{Receiver, channel};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PadEvent {
-    Added { id: i32, name: String },
-    Removed { id: i32 },
+    Added {
+        id: i32,
+        name: String,
+    },
+    Removed {
+        id: i32,
+    },
     /// `SDL_GameControllerButton` numbering.
-    Button { id: i32, button: u8, pressed: bool },
+    Button {
+        id: i32,
+        button: u8,
+        pressed: bool,
+    },
     /// `SDL_GameControllerAxis` numbering.
-    Axis { id: i32, axis: u8, value: i16 },
+    Axis {
+        id: i32,
+        axis: u8,
+        value: i16,
+    },
 }
 
 /// Background reader of every connected controller. Inert off Linux.
@@ -97,18 +110,75 @@ mod layout {
         // square first. Newer hid-sony follows the gamepad spec (no BTN_C).
         let sony_generic = vendor == VENDOR_SONY && has_key(BTN_C);
         let (name, buttons): (&'static str, &[(u16, u8)]) = if sony_generic {
-            ("sony-generic", &[(0x130, 2), (0x131, 0), (0x132, 1), (0x133, 3), (0x134, 9), (0x135, 10), (0x138, 4), (0x139, 6), (0x13a, 7), (0x13b, 8), (0x13c, 5)])
+            (
+                "sony-generic",
+                &[
+                    (0x130, 2),
+                    (0x131, 0),
+                    (0x132, 1),
+                    (0x133, 3),
+                    (0x134, 9),
+                    (0x135, 10),
+                    (0x138, 4),
+                    (0x139, 6),
+                    (0x13a, 7),
+                    (0x13b, 8),
+                    (0x13c, 5),
+                ],
+            )
         } else if vendor == VENDOR_SONY {
-            ("sony", &[(0x130, 0), (0x131, 1), (0x133, 3), (0x134, 2), (0x136, 9), (0x137, 10), (0x13a, 4), (0x13b, 6), (0x13c, 5), (0x13d, 7), (0x13e, 8)])
+            (
+                "sony",
+                &[
+                    (0x130, 0),
+                    (0x131, 1),
+                    (0x133, 3),
+                    (0x134, 2),
+                    (0x136, 9),
+                    (0x137, 10),
+                    (0x13a, 4),
+                    (0x13b, 6),
+                    (0x13c, 5),
+                    (0x13d, 7),
+                    (0x13e, 8),
+                ],
+            )
         } else {
             // Xbox controllers over Bluetooth on older firmware send View and Xbox as consumer
             // keys (KEY_BACK, KEY_HOMEPAGE).
-            ("xbox", &[(0x130, 0), (0x131, 1), (0x133, 2), (0x134, 3), (0x136, 9), (0x137, 10), (0x13a, 4), (0x13b, 6), (0x13c, 5), (0x13d, 7), (0x13e, 8), (0x9e, 4), (0xac, 5)])
+            (
+                "xbox",
+                &[
+                    (0x130, 0),
+                    (0x131, 1),
+                    (0x133, 2),
+                    (0x134, 3),
+                    (0x136, 9),
+                    (0x137, 10),
+                    (0x13a, 4),
+                    (0x13b, 6),
+                    (0x13c, 5),
+                    (0x13d, 7),
+                    (0x13e, 8),
+                    (0x9e, 4),
+                    (0xac, 5),
+                ],
+            )
         };
         let mut buttons: HashMap<u16, u8> = buttons.iter().copied().collect();
-        buttons.extend([(0x220, SDL_UP), (0x221, SDL_DOWN), (0x222, SDL_LEFT), (0x223, SDL_RIGHT)]);
+        buttons.extend([
+            (0x220, SDL_UP),
+            (0x221, SDL_DOWN),
+            (0x222, SDL_LEFT),
+            (0x223, SDL_RIGHT),
+        ]);
 
-        let mut axes = HashMap::from([(ABS_X, Target::Stick(0)), (ABS_Y, Target::Stick(1)), (ABS_HAT0X, Target::HatX), (ABS_HAT0Y, Target::HatY)]);
+        let mut axes = HashMap::from([
+            (ABS_X, Target::Stick(0)),
+            (ABS_Y, Target::Stick(1)),
+            (ABS_HAT0X, Target::HatX),
+            (ABS_HAT0Y, Target::HatY),
+        ]);
         let (right, triggers) = if has_abs(ABS_GAS) || has_abs(ABS_BRAKE) {
             ((ABS_Z, ABS_RZ), Some((ABS_BRAKE, ABS_GAS)))
         } else if sony_generic {
@@ -127,12 +197,21 @@ mod layout {
                 axes.insert(right, Target::Trigger(5));
             }
             _ => {
-                let (left, right) = if sony_generic { (0x136, 0x137) } else { (0x138, 0x139) };
+                let (left, right) = if sony_generic {
+                    (0x136, 0x137)
+                } else {
+                    (0x138, 0x139)
+                };
                 trigger_buttons.extend([(left, 4), (right, 5)]);
             }
         }
         axes.retain(|code, _| has_abs(*code));
-        Layout { name, buttons, axes, trigger_buttons }
+        Layout {
+            name,
+            buttons,
+            axes,
+            trigger_buttons,
+        }
     }
 
     /// Gamepads and joysticks: a stick and a fire button. LG's remote and its virtual input
@@ -147,14 +226,24 @@ mod layout {
     mod tests {
         use super::*;
 
-        const XBOX_KEYS: &[u16] = &[0x130, 0x131, 0x132, 0x133, 0x134, 0x135, 0x136, 0x137, 0x13a, 0x13b, 0x13c, 0x13d, 0x13e, 0x9e];
+        const XBOX_KEYS: &[u16] = &[
+            0x130, 0x131, 0x132, 0x133, 0x134, 0x135, 0x136, 0x137, 0x13a, 0x13b, 0x13c, 0x13d,
+            0x13e, 0x9e,
+        ];
         const XBOX_ABS: &[u16] = &[0x00, 0x01, 0x02, 0x05, 0x09, 0x0a, 0x10, 0x11];
 
         #[test]
         fn xbox_over_bluetooth() {
             let layout = choose(0x045e, XBOX_KEYS, XBOX_ABS);
             assert_eq!(layout.name, "xbox");
-            assert_eq!((layout.buttons[&0x133], layout.buttons[&0x134], layout.buttons[&0x9e]), (2, 3, 4));
+            assert_eq!(
+                (
+                    layout.buttons[&0x133],
+                    layout.buttons[&0x134],
+                    layout.buttons[&0x9e]
+                ),
+                (2, 3, 4)
+            );
             assert_eq!(layout.axes[&ABS_RZ], Target::Stick(3));
             assert_eq!(layout.axes[&ABS_BRAKE], Target::Trigger(4));
             assert!(layout.trigger_buttons.is_empty());
@@ -162,17 +251,47 @@ mod layout {
 
         #[test]
         fn dualshock_on_old_and_new_kernels() {
-            let old = choose(VENDOR_SONY, &[0x130, 0x131, 0x132, 0x133, 0x134, 0x135, 0x136, 0x137, 0x138, 0x139, 0x13a, 0x13b, 0x13c, 0x13d], &[0, 1, 2, 3, 4, 5, 0x10, 0x11]);
-            assert_eq!((old.name, old.buttons[&0x131], old.buttons[&0x130]), ("sony-generic", 0, 2));
-            assert_eq!((old.axes[&ABS_Z], old.axes[&ABS_RX]), (Target::Stick(2), Target::Trigger(4)));
-            let new = choose(VENDOR_SONY, &[0x130, 0x131, 0x133, 0x134, 0x136, 0x137, 0x138, 0x139, 0x13a, 0x13b, 0x13c, 0x13d, 0x13e], &[0, 1, 2, 3, 4, 5, 0x10, 0x11]);
-            assert_eq!((new.name, new.buttons[&0x134], new.buttons[&0x133]), ("sony", 2, 3));
-            assert_eq!((new.axes[&ABS_RX], new.axes[&ABS_Z]), (Target::Stick(2), Target::Trigger(4)));
+            let old = choose(
+                VENDOR_SONY,
+                &[
+                    0x130, 0x131, 0x132, 0x133, 0x134, 0x135, 0x136, 0x137, 0x138, 0x139, 0x13a,
+                    0x13b, 0x13c, 0x13d,
+                ],
+                &[0, 1, 2, 3, 4, 5, 0x10, 0x11],
+            );
+            assert_eq!(
+                (old.name, old.buttons[&0x131], old.buttons[&0x130]),
+                ("sony-generic", 0, 2)
+            );
+            assert_eq!(
+                (old.axes[&ABS_Z], old.axes[&ABS_RX]),
+                (Target::Stick(2), Target::Trigger(4))
+            );
+            let new = choose(
+                VENDOR_SONY,
+                &[
+                    0x130, 0x131, 0x133, 0x134, 0x136, 0x137, 0x138, 0x139, 0x13a, 0x13b, 0x13c,
+                    0x13d, 0x13e,
+                ],
+                &[0, 1, 2, 3, 4, 5, 0x10, 0x11],
+            );
+            assert_eq!(
+                (new.name, new.buttons[&0x134], new.buttons[&0x133]),
+                ("sony", 2, 3)
+            );
+            assert_eq!(
+                (new.axes[&ABS_RX], new.axes[&ABS_Z]),
+                (Target::Stick(2), Target::Trigger(4))
+            );
         }
 
         #[test]
         fn digital_triggers_without_analogue_ones() {
-            let layout = choose(0x2dc8, &[0x130, 0x131, 0x133, 0x134, 0x138, 0x139], &[0, 1, 2, 5]);
+            let layout = choose(
+                0x2dc8,
+                &[0x130, 0x131, 0x133, 0x134, 0x138, 0x139],
+                &[0, 1, 2, 5],
+            );
             assert_eq!(layout.trigger_buttons[&0x138], 4);
             assert_eq!(layout.axes.get(&ABS_GAS), None);
         }
@@ -219,7 +338,10 @@ mod linux {
         ioc_read(0x20 + ev as u32, len)
     }
     const fn eviocgabs(abs: u16) -> u32 {
-        ioc_read(0x40 + abs as u32, std::mem::size_of::<libc::input_absinfo>())
+        ioc_read(
+            0x40 + abs as u32,
+            std::mem::size_of::<libc::input_absinfo>(),
+        )
     }
     /// `_IOW('E', 0x90, int)`
     const EVIOCGRAB: u32 = (1 << 30) | (4 << 16) | ((b'E' as u32) << 8) | 0x90;
@@ -257,7 +379,10 @@ mod linux {
                     }
                     match open(&node, next_id) {
                         Some(pad) => {
-                            let _ = sender.send(PadEvent::Added { id: pad.id, name: device_name(pad.fd) });
+                            let _ = sender.send(PadEvent::Added {
+                                id: pad.id,
+                                name: device_name(pad.fd),
+                            });
                             next_id += 1;
                             pads.push(pad);
                             wake();
@@ -272,8 +397,21 @@ mod linux {
                 std::thread::sleep(RESCAN_EVERY);
                 continue;
             }
-            let mut polled: Vec<libc::pollfd> = pads.iter().map(|p| libc::pollfd { fd: p.fd, events: libc::POLLIN, revents: 0 }).collect();
-            let ready = unsafe { libc::poll(polled.as_mut_ptr(), polled.len() as libc::nfds_t, RESCAN_EVERY.as_millis() as i32) };
+            let mut polled: Vec<libc::pollfd> = pads
+                .iter()
+                .map(|p| libc::pollfd {
+                    fd: p.fd,
+                    events: libc::POLLIN,
+                    revents: 0,
+                })
+                .collect();
+            let ready = unsafe {
+                libc::poll(
+                    polled.as_mut_ptr(),
+                    polled.len() as libc::nfds_t,
+                    RESCAN_EVERY.as_millis() as i32,
+                )
+            };
             if ready <= 0 {
                 continue;
             }
@@ -284,7 +422,9 @@ mod linux {
                     continue;
                 }
                 let pad = &mut pads[index];
-                if polled.revents & (libc::POLLHUP | libc::POLLERR | libc::POLLNVAL) != 0 || !drain(pad, sender) {
+                if polled.revents & (libc::POLLHUP | libc::POLLERR | libc::POLLNVAL) != 0
+                    || !drain(pad, sender)
+                {
                     gone.push(index);
                 }
                 woke = true;
@@ -318,11 +458,15 @@ mod linux {
 
     fn bits(fd: i32, ev: u16, max: usize) -> Vec<u16> {
         let mut buffer = vec![0_u8; max / 8 + 1];
-        let length = unsafe { libc::ioctl(fd, eviocgbit(ev, buffer.len()) as _, buffer.as_mut_ptr()) };
+        let length =
+            unsafe { libc::ioctl(fd, eviocgbit(ev, buffer.len()) as _, buffer.as_mut_ptr()) };
         if length < 0 {
             return Vec::new();
         }
-        (0..buffer.len() * 8).filter(|&bit| buffer[bit / 8] & (1 << (bit % 8)) != 0).map(|bit| bit as u16).collect()
+        (0..buffer.len() * 8)
+            .filter(|&bit| buffer[bit / 8] & (1 << (bit % 8)) != 0)
+            .map(|bit| bit as u16)
+            .collect()
     }
 
     fn device_name(fd: i32) -> String {
@@ -337,7 +481,12 @@ mod linux {
 
     fn open(node: &str, id: i32) -> Option<Pad> {
         let path = CString::new(node).ok()?;
-        let fd = unsafe { libc::open(path.as_ptr(), libc::O_RDONLY | libc::O_NONBLOCK | libc::O_CLOEXEC) };
+        let fd = unsafe {
+            libc::open(
+                path.as_ptr(),
+                libc::O_RDONLY | libc::O_NONBLOCK | libc::O_CLOEXEC,
+            )
+        };
         if fd < 0 {
             eprintln!("evdev: {node}: {}", std::io::Error::last_os_error());
             return None;
@@ -367,7 +516,14 @@ mod linux {
             "evdev: {node} \"{name}\" {vendor:04x}:{product:04x} layout={} grabbed={grabbed} keys={:x?} abs={:x?} ranges={:?}",
             layout.name, keys, abs, ranges
         );
-        Some(Pad { id, fd, node: node.to_owned(), layout, ranges, hat: (0, 0) })
+        Some(Pad {
+            id,
+            fd,
+            node: node.to_owned(),
+            layout,
+            ranges,
+            hat: (0, 0),
+        })
     }
 
     /// Reads what is queued; false once the device is gone.
@@ -375,7 +531,8 @@ mod linux {
         const SIZE: usize = std::mem::size_of::<libc::input_event>();
         let mut events: [libc::input_event; 64] = unsafe { std::mem::zeroed() };
         loop {
-            let read = unsafe { libc::read(pad.fd, events.as_mut_ptr().cast(), SIZE * events.len()) };
+            let read =
+                unsafe { libc::read(pad.fd, events.as_mut_ptr().cast(), SIZE * events.len()) };
             if read < 0 {
                 return std::io::Error::last_os_error().kind() == std::io::ErrorKind::WouldBlock;
             }
@@ -397,28 +554,60 @@ mod linux {
                     return;
                 }
                 if let Some(&button) = pad.layout.buttons.get(&code) {
-                    let _ = sender.send(PadEvent::Button { id, button, pressed: value != 0 });
+                    let _ = sender.send(PadEvent::Button {
+                        id,
+                        button,
+                        pressed: value != 0,
+                    });
                 } else if let Some(&axis) = pad.layout.trigger_buttons.get(&code) {
-                    let _ = sender.send(PadEvent::Axis { id, axis, value: if value != 0 { i16::MAX } else { 0 } });
+                    let _ = sender.send(PadEvent::Axis {
+                        id,
+                        axis,
+                        value: if value != 0 { i16::MAX } else { 0 },
+                    });
                 }
             }
             EV_ABS => {
-                let Some(&target) = pad.layout.axes.get(&code) else { return };
+                let Some(&target) = pad.layout.axes.get(&code) else {
+                    return;
+                };
                 let (min, max) = pad.ranges.get(&code).copied().unwrap_or((-32768, 32767));
                 match target {
                     Target::Stick(axis) => {
-                        let _ = sender.send(PadEvent::Axis { id, axis, value: stick(value, min, max) });
+                        let _ = sender.send(PadEvent::Axis {
+                            id,
+                            axis,
+                            value: stick(value, min, max),
+                        });
                     }
                     Target::Trigger(axis) => {
-                        let _ = sender.send(PadEvent::Axis { id, axis, value: trigger(value, min, max) });
+                        let _ = sender.send(PadEvent::Axis {
+                            id,
+                            axis,
+                            value: trigger(value, min, max),
+                        });
                     }
                     Target::HatX => {
                         let old = std::mem::replace(&mut pad.hat.0, value.signum());
-                        hat(id, old, value.signum(), layout::SDL_LEFT, layout::SDL_RIGHT, sender);
+                        hat(
+                            id,
+                            old,
+                            value.signum(),
+                            layout::SDL_LEFT,
+                            layout::SDL_RIGHT,
+                            sender,
+                        );
                     }
                     Target::HatY => {
                         let old = std::mem::replace(&mut pad.hat.1, value.signum());
-                        hat(id, old, value.signum(), layout::SDL_UP, layout::SDL_DOWN, sender);
+                        hat(
+                            id,
+                            old,
+                            value.signum(),
+                            layout::SDL_UP,
+                            layout::SDL_DOWN,
+                            sender,
+                        );
                     }
                 }
             }
@@ -432,10 +621,18 @@ mod linux {
         }
         let button = |direction| if direction < 0 { negative } else { positive };
         if old != 0 {
-            let _ = sender.send(PadEvent::Button { id, button: button(old), pressed: false });
+            let _ = sender.send(PadEvent::Button {
+                id,
+                button: button(old),
+                pressed: false,
+            });
         }
         if new != 0 {
-            let _ = sender.send(PadEvent::Button { id, button: button(new), pressed: true });
+            let _ = sender.send(PadEvent::Button {
+                id,
+                button: button(new),
+                pressed: true,
+            });
         }
     }
 

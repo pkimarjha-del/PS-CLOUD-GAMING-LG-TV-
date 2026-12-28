@@ -61,7 +61,10 @@ pub fn start(updates: Updates) {
             std::thread::sleep(wait);
         }
     };
-    if let Err(error) = std::thread::Builder::new().name("gfn-release".into()).spawn(worker) {
+    if let Err(error) = std::thread::Builder::new()
+        .name("gfn-release".into())
+        .spawn(worker)
+    {
         eprintln!("release thread: {error}");
     }
 }
@@ -74,21 +77,32 @@ fn fetch(agent: &ureq::Agent) -> Result<Value, String> {
         .header("X-GitHub-Api-Version", "2022-11-28")
         .call()
         .map_err(|e| e.to_string())?;
-    let body = response.body_mut().with_config().limit(MAX_BODY).read_to_vec().map_err(|e| e.to_string())?;
+    let body = response
+        .body_mut()
+        .with_config()
+        .limit(MAX_BODY)
+        .read_to_vec()
+        .map_err(|e| e.to_string())?;
     serde_json::from_slice(&body).map_err(|e| e.to_string())
 }
 
 /// `vX.Y.Z` or `X.Y.Z`; the same three numbers webOS takes as a package version.
 fn parse_version(text: &str) -> Option<[u64; 3]> {
     let mut parts = text.strip_prefix('v').unwrap_or(text).split('.');
-    let version = [parts.next()?.parse().ok()?, parts.next()?.parse().ok()?, parts.next()?.parse().ok()?];
+    let version = [
+        parts.next()?.parse().ok()?,
+        parts.next()?.parse().ok()?,
+        parts.next()?.parse().ok()?,
+    ];
     parts.next().is_none().then_some(version)
 }
 
 /// The published releases in GitHub's list newer than `current`, newest first. Drafts and
 /// pre-releases are not offered.
 fn newer(list: &Value, current: &str) -> Vec<Release> {
-    let Some(current) = parse_version(current) else { return Vec::new() };
+    let Some(current) = parse_version(current) else {
+        return Vec::new();
+    };
     let mut found: Vec<([u64; 3], Release)> = list
         .as_array()
         .into_iter()
@@ -98,8 +112,19 @@ fn newer(list: &Value, current: &str) -> Vec<Release> {
             let tag = release["tag_name"].as_str()?;
             let version = parse_version(tag).filter(|version| *version > current)?;
             let text = |key: &str| release[key].as_str().unwrap_or_default().to_owned();
-            let date = text("published_at").get(..10).unwrap_or_default().to_owned();
-            Some((version, Release { version: tag.trim_start_matches('v').to_owned(), date, notes: text("body"), url: text("html_url") }))
+            let date = text("published_at")
+                .get(..10)
+                .unwrap_or_default()
+                .to_owned();
+            Some((
+                version,
+                Release {
+                    version: tag.trim_start_matches('v').to_owned(),
+                    date,
+                    notes: text("body"),
+                    url: text("html_url"),
+                },
+            ))
         })
         .collect();
     found.sort_by(|a, b| b.0.cmp(&a.0));
@@ -133,7 +158,8 @@ pub fn notes_lines(markdown: &str) -> Vec<Line> {
         }
         let heading = line.starts_with('#');
         line = line.trim_start_matches('#').trim_start();
-        let bullet = !heading && (line.starts_with("* ") || line.starts_with("- ") || line.starts_with("+ "));
+        let bullet = !heading
+            && (line.starts_with("* ") || line.starts_with("- ") || line.starts_with("+ "));
         if bullet {
             line = line[2..].trim_start();
         }
@@ -155,7 +181,11 @@ fn inline(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
     while let Some(open) = rest.find('[') {
-        let link = rest[open..].find("](").and_then(|mid| rest[open + mid..].find(')').map(|close| (open + mid, open + mid + close)));
+        let link = rest[open..].find("](").and_then(|mid| {
+            rest[open + mid..]
+                .find(')')
+                .map(|close| (open + mid, open + mid + close))
+        });
         let Some((mid, close)) = link else { break };
         out.push_str(&rest[..open]);
         out.push_str(&rest[open + 1..mid]);
@@ -196,7 +226,10 @@ mod tests {
             release("nightly", false, false),
         ]);
         let newer = newer(&list, "0.1.0");
-        assert_eq!(newer.iter().map(|r| r.version.as_str()).collect::<Vec<_>>(), ["0.10.0", "0.2.0"]);
+        assert_eq!(
+            newer.iter().map(|r| r.version.as_str()).collect::<Vec<_>>(),
+            ["0.10.0", "0.2.0"]
+        );
         assert_eq!(newer[1].date, "2026-11-02");
         assert!(super::newer(&list, "0.10.0").is_empty());
         assert!(super::newer(&json!({"message": "Not Found"}), "0.1.0").is_empty());
@@ -213,7 +246,10 @@ mod tests {
             notes_lines(notes),
             [
                 Line::Heading("What's Changed".into()),
-                Line::Bullet("Sign-out from the account menu by @someone in https://github.com/o/r/pull/3".into()),
+                Line::Bullet(
+                    "Sign-out from the account menu by @someone in https://github.com/o/r/pull/3"
+                        .into()
+                ),
                 Line::Bullet("Fixes AV1 on newer TVs".into()),
                 Line::Gap,
                 Line::Text("Full Changelog: https://github.com/o/r/compare/v0.1.0...v0.2.0".into()),

@@ -91,22 +91,45 @@ unsafe extern "C" {
     fn SDL_GetError() -> *const c_char;
     fn SDL_SetHint(name: *const c_char, value: *const c_char) -> c_int;
     fn SDL_GL_SetAttribute(attr: c_int, value: c_int) -> c_int;
-    fn SDL_CreateWindow(title: *const c_char, x: c_int, y: c_int, w: c_int, h: c_int, flags: u32) -> *mut c_void;
+    fn SDL_CreateWindow(
+        title: *const c_char,
+        x: c_int,
+        y: c_int,
+        w: c_int,
+        h: c_int,
+        flags: u32,
+    ) -> *mut c_void;
     fn SDL_DestroyWindow(window: *mut c_void);
     fn SDL_CreateRenderer(window: *mut c_void, index: c_int, flags: u32) -> *mut c_void;
     fn SDL_DestroyRenderer(renderer: *mut c_void);
     fn SDL_GetRendererOutputSize(renderer: *mut c_void, w: *mut c_int, h: *mut c_int) -> c_int;
     fn SDL_SetRenderDrawColor(renderer: *mut c_void, r: u8, g: u8, b: u8, a: u8) -> c_int;
     fn SDL_RenderClear(renderer: *mut c_void) -> c_int;
-    fn SDL_RenderCopy(renderer: *mut c_void, texture: *mut c_void, src: *const Rect, dst: *const Rect) -> c_int;
+    fn SDL_RenderCopy(
+        renderer: *mut c_void,
+        texture: *mut c_void,
+        src: *const Rect,
+        dst: *const Rect,
+    ) -> c_int;
     fn SDL_RenderPresent(renderer: *mut c_void);
     fn SDL_RenderFillRect(renderer: *mut c_void, rect: *const Rect) -> c_int;
     fn SDL_SetRenderDrawBlendMode(renderer: *mut c_void, mode: c_int) -> c_int;
     fn SDL_SetTextureBlendMode(texture: *mut c_void, mode: c_int) -> c_int;
     fn SDL_SetTextureColorMod(texture: *mut c_void, r: u8, g: u8, b: u8) -> c_int;
     fn SDL_SetTextureAlphaMod(texture: *mut c_void, a: u8) -> c_int;
-    fn SDL_UpdateTexture(texture: *mut c_void, rect: *const Rect, pixels: *const c_void, pitch: c_int) -> c_int;
-    fn SDL_CreateTexture(renderer: *mut c_void, format: u32, access: c_int, w: c_int, h: c_int) -> *mut c_void;
+    fn SDL_UpdateTexture(
+        texture: *mut c_void,
+        rect: *const Rect,
+        pixels: *const c_void,
+        pitch: c_int,
+    ) -> c_int;
+    fn SDL_CreateTexture(
+        renderer: *mut c_void,
+        format: u32,
+        access: c_int,
+        w: c_int,
+        h: c_int,
+    ) -> *mut c_void;
     fn SDL_DestroyTexture(texture: *mut c_void);
     fn SDL_SetRenderTarget(renderer: *mut c_void, texture: *mut c_void) -> c_int;
     fn SDL_UpdateYUVTexture(
@@ -123,7 +146,13 @@ unsafe extern "C" {
     fn SDL_PushEvent(event: *mut Event) -> c_int;
     fn SDL_RegisterEvents(count: c_int) -> u32;
     fn SDL_WaitEventTimeout(event: *mut Event, timeout: c_int) -> c_int;
-    fn SDL_RenderReadPixels(renderer: *mut c_void, rect: *const Rect, format: u32, pixels: *mut c_void, pitch: c_int) -> c_int;
+    fn SDL_RenderReadPixels(
+        renderer: *mut c_void,
+        rect: *const Rect,
+        format: u32,
+        pixels: *mut c_void,
+        pitch: c_int,
+    ) -> c_int;
     fn SDL_RenderSetClipRect(renderer: *mut c_void, rect: *const Rect) -> c_int;
     fn SDL_GetWindowSize(window: *mut c_void, w: *mut c_int, h: *mut c_int);
     fn SDL_SetWindowGrab(window: *mut c_void, grabbed: c_int);
@@ -158,7 +187,9 @@ unsafe extern "C" {
 }
 
 pub fn error() -> String {
-    unsafe { CStr::from_ptr(SDL_GetError()) }.to_string_lossy().into_owned()
+    unsafe { CStr::from_ptr(SDL_GetError()) }
+        .to_string_lossy()
+        .into_owned()
 }
 
 /// Owns `SDL_Init`/`SDL_Quit`. Create one on the main thread before any window or audio device.
@@ -224,7 +255,12 @@ impl Area {
     }
 
     fn raw(self) -> Rect {
-        Rect { x: self.x, y: self.y, w: self.w, h: self.h }
+        Rect {
+            x: self.x,
+            y: self.y,
+            w: self.w,
+            h: self.h,
+        }
     }
 }
 
@@ -253,14 +289,28 @@ pub struct Window {
 impl Window {
     /// `vsync` makes each present wait for the display refresh: even frame pacing for video the
     /// window draws itself, at the cost of up to one refresh of latency.
-    pub fn open(_sdl: &Sdl, title: &str, width: u32, height: u32, fullscreen: bool, vsync: bool) -> Result<Self, String> {
+    pub fn open(
+        _sdl: &Sdl,
+        title: &str,
+        width: u32,
+        height: u32,
+        fullscreen: bool,
+        vsync: bool,
+    ) -> Result<Self, String> {
         let title = CString::new(title).map_err(|_| "title contains NUL")?;
         // Only the desktop simulator is windowed; HiDPI gives it the display's full pixel density.
-        let flags = if fullscreen { WINDOW_FULLSCREEN } else { WINDOW_RESIZABLE | WINDOW_ALLOW_HIGHDPI };
+        let flags = if fullscreen {
+            WINDOW_FULLSCREEN
+        } else {
+            WINDOW_RESIZABLE | WINDOW_ALLOW_HIGHDPI
+        };
         unsafe {
             // webOS composites the NDL video plane through this framebuffer's alpha channel.
             if LG_FORK && SDL_GL_SetAttribute(GL_ALPHA_SIZE, 8) != 0 {
-                return Err(format!("SDL_GL_SetAttribute(SDL_GL_ALPHA_SIZE): {}", error()));
+                return Err(format!(
+                    "SDL_GL_SetAttribute(SDL_GL_ALPHA_SIZE): {}",
+                    error()
+                ));
             }
             let window = SDL_CreateWindow(
                 title.as_ptr(),
@@ -273,14 +323,23 @@ impl Window {
             if window.is_null() {
                 return Err(format!("SDL_CreateWindow: {}", error()));
             }
-            let flags = if vsync { RENDERER_ACCELERATED | RENDERER_PRESENTVSYNC } else { RENDERER_ACCELERATED };
+            let flags = if vsync {
+                RENDERER_ACCELERATED | RENDERER_PRESENTVSYNC
+            } else {
+                RENDERER_ACCELERATED
+            };
             let renderer = SDL_CreateRenderer(window, -1, flags);
             if renderer.is_null() {
                 SDL_DestroyWindow(window);
                 return Err(format!("SDL_CreateRenderer: {}", error()));
             }
             SDL_SetRenderDrawBlendMode(renderer, BLENDMODE_BLEND);
-            Ok(Self { surface: Rc::new(Surface { window, renderer }), video: std::ptr::null_mut(), video_size: (0, 0), offscreen: None })
+            Ok(Self {
+                surface: Rc::new(Surface { window, renderer }),
+                video: std::ptr::null_mut(),
+                video_size: (0, 0),
+                offscreen: None,
+            })
         }
     }
 
@@ -327,12 +386,22 @@ impl Window {
     /// shows nothing: for frames larger than the desktop lets a window be.
     pub fn draw_offscreen(&mut self, width: u32, height: u32) -> Result<(), String> {
         unsafe {
-            let texture =
-                SDL_CreateTexture(self.renderer(), PIXELFORMAT_RGBA32, TEXTUREACCESS_TARGET, width as c_int, height as c_int);
+            let texture = SDL_CreateTexture(
+                self.renderer(),
+                PIXELFORMAT_RGBA32,
+                TEXTUREACCESS_TARGET,
+                width as c_int,
+                height as c_int,
+            );
             if texture.is_null() {
                 return Err(format!("SDL_CreateTexture: {}", error()));
             }
-            let target = Texture { _surface: Rc::clone(&self.surface), texture, width, height };
+            let target = Texture {
+                _surface: Rc::clone(&self.surface),
+                texture,
+                width,
+                height,
+            };
             if SDL_SetRenderTarget(self.renderer(), target.texture) != 0 {
                 return Err(format!("SDL_SetRenderTarget: {}", error()));
             }
@@ -370,16 +439,35 @@ impl Window {
     /// `pixels` is tightly packed RGBA, `width * height * 4` bytes, straight (not premultiplied) alpha.
     pub fn texture(&mut self, width: u32, height: u32, pixels: &[u8]) -> Result<Texture, String> {
         if pixels.len() != width as usize * height as usize * 4 || width == 0 || height == 0 {
-            return Err(format!("texture: {} bytes for {width}x{height}", pixels.len()));
+            return Err(format!(
+                "texture: {} bytes for {width}x{height}",
+                pixels.len()
+            ));
         }
         unsafe {
-            let texture =
-                SDL_CreateTexture(self.renderer(), PIXELFORMAT_RGBA32, TEXTUREACCESS_STATIC, width as c_int, height as c_int);
+            let texture = SDL_CreateTexture(
+                self.renderer(),
+                PIXELFORMAT_RGBA32,
+                TEXTUREACCESS_STATIC,
+                width as c_int,
+                height as c_int,
+            );
             if texture.is_null() {
                 return Err(format!("SDL_CreateTexture: {}", error()));
             }
-            let texture = Texture { _surface: Rc::clone(&self.surface), texture, width, height };
-            if SDL_UpdateTexture(texture.texture, std::ptr::null(), pixels.as_ptr().cast(), (width * 4) as c_int) != 0 {
+            let texture = Texture {
+                _surface: Rc::clone(&self.surface),
+                texture,
+                width,
+                height,
+            };
+            if SDL_UpdateTexture(
+                texture.texture,
+                std::ptr::null(),
+                pixels.as_ptr().cast(),
+                (width * 4) as c_int,
+            ) != 0
+            {
                 return Err(format!("SDL_UpdateTexture: {}", error()));
             }
             SDL_SetTextureBlendMode(texture.texture, BLENDMODE_BLEND);
@@ -396,7 +484,9 @@ impl Window {
             SDL_RenderCopy(
                 self.renderer(),
                 texture.texture,
-                source.as_ref().map_or(std::ptr::null(), |r| r as *const Rect),
+                source
+                    .as_ref()
+                    .map_or(std::ptr::null(), |r| r as *const Rect),
                 &dest.raw(),
             );
         }
@@ -446,7 +536,12 @@ impl Window {
             return;
         }
         let (out_w, out_h) = self.output_size();
-        let dst = letterbox(self.video_size.0, self.video_size.1, out_w as c_int, out_h as c_int);
+        let dst = letterbox(
+            self.video_size.0,
+            self.video_size.1,
+            out_w as c_int,
+            out_h as c_int,
+        );
         unsafe { SDL_RenderCopy(self.renderer(), self.video, std::ptr::null(), &dst) };
     }
 
@@ -464,7 +559,13 @@ impl Window {
         let (w, h) = self.output_size();
         let mut pixels = vec![0u8; w as usize * h as usize * 4];
         let status = unsafe {
-            SDL_RenderReadPixels(self.renderer(), std::ptr::null(), PIXELFORMAT_RGBA32, pixels.as_mut_ptr().cast(), (w * 4) as c_int)
+            SDL_RenderReadPixels(
+                self.renderer(),
+                std::ptr::null(),
+                PIXELFORMAT_RGBA32,
+                pixels.as_mut_ptr().cast(),
+                (w * 4) as c_int,
+            )
         };
         if status != 0 {
             return Err(format!("SDL_RenderReadPixels: {}", error()));
@@ -475,7 +576,12 @@ impl Window {
     /// Restricts drawing to `area` (output pixels); `None` lifts it.
     pub fn clip(&mut self, area: Option<Area>) {
         let rect = area.map(Area::raw);
-        unsafe { SDL_RenderSetClipRect(self.renderer(), rect.as_ref().map_or(std::ptr::null(), |r| r as *const Rect)) };
+        unsafe {
+            SDL_RenderSetClipRect(
+                self.renderer(),
+                rect.as_ref().map_or(std::ptr::null(), |r| r as *const Rect),
+            )
+        };
     }
 
     pub fn present(&mut self) {
@@ -499,11 +605,24 @@ pub fn letterbox_rect(src_w: u32, src_h: u32, out_w: u32, out_h: u32) -> (i32, i
 
 fn letterbox(src_w: u32, src_h: u32, out_w: c_int, out_h: c_int) -> Rect {
     if src_w == 0 || src_h == 0 || out_w <= 0 || out_h <= 0 {
-        return Rect { x: 0, y: 0, w: out_w, h: out_h };
+        return Rect {
+            x: 0,
+            y: 0,
+            w: out_w,
+            h: out_h,
+        };
     }
     let scale = (out_w as f64 / src_w as f64).min(out_h as f64 / src_h as f64);
-    let (w, h) = ((src_w as f64 * scale) as c_int, (src_h as f64 * scale) as c_int);
-    Rect { x: (out_w - w) / 2, y: (out_h - h) / 2, w, h }
+    let (w, h) = (
+        (src_w as f64 * scale) as c_int,
+        (src_h as f64 * scale) as c_int,
+    );
+    Rect {
+        x: (out_w - w) / 2,
+        y: (out_h - h) / 2,
+        w,
+        h,
+    }
 }
 
 impl Drop for Window {
@@ -524,20 +643,50 @@ pub enum InputEvent {
     /// Another app has the screen; both the will- and did- edges arrive, in no promised order.
     Background,
     Foreground,
-    Key { scancode: i32, keycode: i32, modifiers: u16, pressed: bool, repeat: bool },
+    Key {
+        scancode: i32,
+        keycode: i32,
+        modifiers: u16,
+        pressed: bool,
+        repeat: bool,
+    },
     /// Committed text: the TV's on-screen keyboard, or a desktop keyboard in the simulator.
     Text(TextChunk),
-    MouseMotion { x: i32, y: i32, xrel: i32, yrel: i32 },
+    MouseMotion {
+        x: i32,
+        y: i32,
+        xrel: i32,
+        yrel: i32,
+    },
     /// SDL numbering: 1 left, 2 middle, 3 right, 4 X1, 5 X2.
-    MouseButton { button: u8, pressed: bool },
-    MouseWheel { x: i32, y: i32, flipped: bool },
+    MouseButton {
+        button: u8,
+        pressed: bool,
+    },
+    MouseWheel {
+        x: i32,
+        y: i32,
+        flipped: bool,
+    },
     /// `device_index` is only valid for [`GameController::open`]; later events carry the instance id.
-    ControllerAdded { device_index: i32 },
-    ControllerRemoved { instance_id: i32 },
+    ControllerAdded {
+        device_index: i32,
+    },
+    ControllerRemoved {
+        instance_id: i32,
+    },
     /// `SDL_GameControllerButton` numbering.
-    ControllerButton { instance_id: i32, button: u8, pressed: bool },
+    ControllerButton {
+        instance_id: i32,
+        button: u8,
+        pressed: bool,
+    },
     /// `SDL_GameControllerAxis` numbering.
-    ControllerAxis { instance_id: i32, axis: u8, value: i16 },
+    ControllerAxis {
+        instance_id: i32,
+        axis: u8,
+        value: i16,
+    },
 }
 
 /// `SDL_TextInputEvent`'s inline UTF-8, at most 31 bytes per event.
@@ -609,25 +758,41 @@ fn decode(raw: &Event) -> Option<InputEvent> {
             WINDOWEVENT_FOCUS_LOST => Some(InputEvent::FocusLost),
             _ => None,
         },
-        EVENT_MOUSEMOTION if u32_at(12) != TOUCH_MOUSEID => {
-            Some(InputEvent::MouseMotion { x: i32_at(20), y: i32_at(24), xrel: i32_at(28), yrel: i32_at(32) })
-        }
-        EVENT_MOUSEBUTTONDOWN | EVENT_MOUSEBUTTONUP if u32_at(12) != TOUCH_MOUSEID => {
-            Some(InputEvent::MouseButton { button: b[16], pressed: kind == EVENT_MOUSEBUTTONDOWN })
-        }
-        EVENT_MOUSEWHEEL if u32_at(12) != TOUCH_MOUSEID => {
-            Some(InputEvent::MouseWheel { x: i32_at(16), y: i32_at(20), flipped: u32_at(24) == MOUSEWHEEL_FLIPPED })
-        }
-        EVENT_CONTROLLERDEVICEADDED => Some(InputEvent::ControllerAdded { device_index: i32_at(8) }),
-        EVENT_CONTROLLERDEVICEREMOVED => Some(InputEvent::ControllerRemoved { instance_id: i32_at(8) }),
-        EVENT_CONTROLLERBUTTONDOWN | EVENT_CONTROLLERBUTTONUP => Some(InputEvent::ControllerButton {
-            instance_id: i32_at(8),
-            button: b[12],
-            pressed: kind == EVENT_CONTROLLERBUTTONDOWN,
+        EVENT_MOUSEMOTION if u32_at(12) != TOUCH_MOUSEID => Some(InputEvent::MouseMotion {
+            x: i32_at(20),
+            y: i32_at(24),
+            xrel: i32_at(28),
+            yrel: i32_at(32),
         }),
-        EVENT_CONTROLLERAXISMOTION => {
-            Some(InputEvent::ControllerAxis { instance_id: i32_at(8), axis: b[12], value: i16_at(16) })
+        EVENT_MOUSEBUTTONDOWN | EVENT_MOUSEBUTTONUP if u32_at(12) != TOUCH_MOUSEID => {
+            Some(InputEvent::MouseButton {
+                button: b[16],
+                pressed: kind == EVENT_MOUSEBUTTONDOWN,
+            })
         }
+        EVENT_MOUSEWHEEL if u32_at(12) != TOUCH_MOUSEID => Some(InputEvent::MouseWheel {
+            x: i32_at(16),
+            y: i32_at(20),
+            flipped: u32_at(24) == MOUSEWHEEL_FLIPPED,
+        }),
+        EVENT_CONTROLLERDEVICEADDED => Some(InputEvent::ControllerAdded {
+            device_index: i32_at(8),
+        }),
+        EVENT_CONTROLLERDEVICEREMOVED => Some(InputEvent::ControllerRemoved {
+            instance_id: i32_at(8),
+        }),
+        EVENT_CONTROLLERBUTTONDOWN | EVENT_CONTROLLERBUTTONUP => {
+            Some(InputEvent::ControllerButton {
+                instance_id: i32_at(8),
+                button: b[12],
+                pressed: kind == EVENT_CONTROLLERBUTTONDOWN,
+            })
+        }
+        EVENT_CONTROLLERAXISMOTION => Some(InputEvent::ControllerAxis {
+            instance_id: i32_at(8),
+            axis: b[12],
+            value: i16_at(16),
+        }),
         EVENT_KEYDOWN | EVENT_KEYUP if LG_FORK => Some(InputEvent::Key {
             // The fork packs state and repeat into the u32 at +16: low byte pressed, bit 0x100 repeat.
             scancode: i32_at(20),
@@ -649,7 +814,10 @@ fn decode(raw: &Event) -> Option<InputEvent> {
             let field = &b[start..(start + 32).min(b.len())];
             let len = field.iter().position(|&c| c == 0).unwrap_or(field.len());
             bytes[..len].copy_from_slice(&field[..len]);
-            Some(InputEvent::Text(TextChunk { bytes, len: len as u8 }))
+            Some(InputEvent::Text(TextChunk {
+                bytes,
+                len: len as u8,
+            }))
         }
         _ => None,
     }
@@ -676,7 +844,9 @@ pub fn has_screen_keyboard() -> bool {
 /// Some of LG's hints act only when set after the window exists: the video driver applies them
 /// from SDL_SetHint, and reads no environment for them later.
 pub fn set_hint(name: &str, value: &str) -> bool {
-    let (Ok(name), Ok(value)) = (CString::new(name), CString::new(value)) else { return false };
+    let (Ok(name), Ok(value)) = (CString::new(name), CString::new(value)) else {
+        return false;
+    };
     unsafe { SDL_SetHint(name.as_ptr(), value.as_ptr()) != 0 }
 }
 
@@ -703,11 +873,15 @@ impl SystemCursors {
     pub const HAND: u8 = 11;
 
     pub fn new(_sdl: &Sdl) -> Self {
-        Self { cursors: [std::ptr::null_mut(); 12] }
+        Self {
+            cursors: [std::ptr::null_mut(); 12],
+        }
     }
 
     pub fn set(&mut self, shape: u8) {
-        let Some(slot) = self.cursors.get_mut(usize::from(shape)) else { return };
+        let Some(slot) = self.cursors.get_mut(usize::from(shape)) else {
+            return;
+        };
         unsafe {
             if slot.is_null() {
                 *slot = SDL_CreateSystemCursor(c_int::from(shape));
@@ -744,7 +918,10 @@ impl GameController {
                 return None;
             }
             let instance_id = SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(controller));
-            Some(Self { controller, instance_id })
+            Some(Self {
+                controller,
+                instance_id,
+            })
         }
     }
 
@@ -771,7 +948,12 @@ unsafe impl Send for AudioOut {}
 unsafe impl Sync for AudioOut {}
 
 impl AudioOut {
-    pub fn open(_sdl: &Sdl, sample_rate: u32, channels: u8, period_samples: u16) -> Result<Self, String> {
+    pub fn open(
+        _sdl: &Sdl,
+        sample_rate: u32,
+        channels: u8,
+        period_samples: u16,
+    ) -> Result<Self, String> {
         let desired = AudioSpec {
             freq: sample_rate as c_int,
             format: AUDIO_S16LSB,
@@ -784,12 +966,17 @@ impl AudioOut {
             userdata: std::ptr::null_mut(),
         };
         let mut obtained = AudioSpec { ..desired };
-        let device = unsafe { SDL_OpenAudioDevice(std::ptr::null(), 0, &desired, &mut obtained, 0) };
+        let device =
+            unsafe { SDL_OpenAudioDevice(std::ptr::null(), 0, &desired, &mut obtained, 0) };
         if device == 0 {
             return Err(format!("SDL_OpenAudioDevice: {}", error()));
         }
         unsafe { SDL_PauseAudioDevice(device, 0) };
-        Ok(Self { device, sample_rate, channels })
+        Ok(Self {
+            device,
+            sample_rate,
+            channels,
+        })
     }
 
     pub fn queue(&self, samples: &[i16]) -> Result<(), String> {

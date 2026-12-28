@@ -69,7 +69,13 @@ struct Api {
 impl Api {
     fn error(&self) -> String {
         let message = (self.get_error)();
-        if message.is_null() { "unknown error".into() } else { unsafe { CStr::from_ptr(message) }.to_string_lossy().into_owned() }
+        if message.is_null() {
+            "unknown error".into()
+        } else {
+            unsafe { CStr::from_ptr(message) }
+                .to_string_lossy()
+                .into_owned()
+        }
     }
 }
 
@@ -78,7 +84,9 @@ impl Api {
 static API: OnceLock<Result<Api, String>> = OnceLock::new();
 
 fn api(app_id: &str) -> Result<&'static Api, String> {
-    API.get_or_init(|| load(app_id)).as_ref().map_err(Clone::clone)
+    API.get_or_init(|| load(app_id))
+        .as_ref()
+        .map_err(Clone::clone)
 }
 
 fn load(app_id: &str) -> Result<Api, String> {
@@ -119,7 +127,9 @@ fn load(app_id: &str) -> Result<Api, String> {
             video_set_area: std::mem::transmute(symbol(c"NDL_DirectVideoSetArea")?),
             video_set_callback: std::mem::transmute(symbol(c"NDL_DirectVideoSetCallback")?),
             video_play: std::mem::transmute(symbol(c"NDL_DirectVideoPlay")?),
-            video_play_with_callback: std::mem::transmute(symbol(c"NDL_DirectVideoPlayWithCallback")?),
+            video_play_with_callback: std::mem::transmute(symbol(
+                c"NDL_DirectVideoPlayWithCallback",
+            )?),
             audio_open: std::mem::transmute(symbol(c"NDL_DirectAudioOpen")?),
             audio_close: std::mem::transmute(symbol(c"NDL_DirectAudioClose")?),
             audio_play: std::mem::transmute(symbol(c"NDL_DirectAudioPlay")?),
@@ -167,7 +177,10 @@ pub struct NdlDecoder {
 impl NdlDecoder {
     pub fn open(app_id: &str, config: &MediaStreamConfig) -> Result<Self, String> {
         if config.codec != MediaVideoCodec::H264 {
-            return Err(format!("NDL plays H.264 only, not {}", config.codec.label()));
+            return Err(format!(
+                "NDL plays H.264 only, not {}",
+                config.codec.label()
+            ));
         }
         let api = api(app_id)?;
         let width = c_int::try_from(config.width).map_err(|e| e.to_string())?;
@@ -179,12 +192,18 @@ impl NdlDecoder {
         };
         let _guard = NDL_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         if (api.video_open)(&raw mut info) != 0 {
-            return Err(format!("NDL_DirectVideoOpen {width}x{height}: {}", api.error()));
+            return Err(format!(
+                "NDL_DirectVideoOpen {width}x{height}: {}",
+                api.error()
+            ));
         }
         (api.video_set_callback)(on_frame_done);
         let (x, y, w, h) = fit_full_hd(width, height);
         (api.video_set_area)(x, y, w, h);
-        eprintln!("ndl: open {width}x{height}@{} area {x},{y} {w}x{h}", config.fps);
+        eprintln!(
+            "ndl: open {width}x{height}@{} area {x},{y} {w}x{h}",
+            config.fps
+        );
         Ok(Self {
             api,
             fed: 0,
@@ -198,7 +217,10 @@ impl NdlDecoder {
     fn report(&mut self) {
         let window = &mut self.lag_window;
         if window.0.elapsed() >= Duration::from_secs(1) {
-            let (sum, count) = (LAG_SUM_US.swap(0, Ordering::Relaxed), LAG_COUNT.swap(0, Ordering::Relaxed));
+            let (sum, count) = (
+                LAG_SUM_US.swap(0, Ordering::Relaxed),
+                LAG_COUNT.swap(0, Ordering::Relaxed),
+            );
             window.1 += sum;
             window.2 += count;
             if count > 0 {
@@ -214,7 +236,11 @@ impl NdlDecoder {
                 self.presented_frames(),
                 self.rejected,
                 sum / count.max(1) / 1000,
-                if count > 0 { LAG_MIN_US.swap(i64::MAX, Ordering::Relaxed) / 1000 } else { 0 },
+                if count > 0 {
+                    LAG_MIN_US.swap(i64::MAX, Ordering::Relaxed) / 1000
+                } else {
+                    0
+                },
                 LAG_MAX_US.swap(0, Ordering::Relaxed) / 1000,
             );
             (self.lag_window.1, self.lag_window.2) = (0, 0);
@@ -238,11 +264,8 @@ impl VideoDecoder for NdlDecoder {
     fn decode(&mut self, frame: &EncodedFrame) -> Result<Decoded, String> {
         let size = u32::try_from(frame.data.len()).map_err(|e| e.to_string())?;
         let _guard = NDL_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let rc = (self.api.video_play_with_callback)(
-            frame.data.as_ptr().cast(),
-            size,
-            micros_now(),
-        );
+        let rc =
+            (self.api.video_play_with_callback)(frame.data.as_ptr().cast(), size, micros_now());
         self.fed += 1;
         self.report();
         if rc == 0 {

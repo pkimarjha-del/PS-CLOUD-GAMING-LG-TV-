@@ -76,7 +76,10 @@ pub struct Snapshot {
 
 impl Snapshot {
     pub fn connected(&self) -> usize {
-        self.paired.iter().filter(|d| d.status == Status::Connected).count()
+        self.paired
+            .iter()
+            .filter(|d| d.status == Status::Connected)
+            .count()
     }
 }
 
@@ -88,7 +91,10 @@ pub struct Handle {
 impl Handle {
     pub fn send(&self, command: Command) {
         let _ = self.commands.send(command);
-        let _ = self.wake.send(Reply { call: WAKE, payload: Value::Null });
+        let _ = self.wake.send(Reply {
+            call: WAKE,
+            payload: Value::Null,
+        });
     }
 }
 
@@ -100,7 +106,10 @@ pub fn start(updates: Updates) -> Handle {
         .name("bluetooth".into())
         .spawn(move || run(bus, &replies, &commands, &updates))
         .expect("spawning the bluetooth thread");
-    Handle { commands: commands_tx, wake: replies_tx }
+    Handle {
+        commands: commands_tx,
+        wake: replies_tx,
+    }
 }
 
 fn open_bus(replies: Sender<Reply>) -> Result<Box<dyn Bus>, String> {
@@ -114,12 +123,20 @@ fn open_bus(replies: Sender<Reply>) -> Result<Box<dyn Bus>, String> {
     }
 }
 
-fn run(bus: Result<Box<dyn Bus>, String>, replies: &Receiver<Reply>, commands: &Receiver<Command>, updates: &Updates) {
+fn run(
+    bus: Result<Box<dyn Bus>, String>,
+    replies: &Receiver<Reply>,
+    commands: &Receiver<Command>,
+    updates: &Updates,
+) {
     let mut worker = match bus {
         Ok(bus) => Worker::new(bus),
         Err(error) => {
             eprintln!("bluetooth: unavailable: {error}");
-            let _ = updates.send(Update::Bluetooth(Snapshot { unavailable: Some(error), ..Snapshot::default() }));
+            let _ = updates.send(Update::Bluetooth(Snapshot {
+                unavailable: Some(error),
+                ..Snapshot::default()
+            }));
             // Keep the commands channel alive so the UI can keep sending into it.
             while commands.recv().is_ok() {}
             return;
@@ -208,7 +225,10 @@ enum Purpose {
     Pair(String),
     Connect(String),
     /// One reply, then retire the call; a failure is shown on `address` when there is one.
-    Once { address: Option<String>, what: &'static str },
+    Once {
+        address: Option<String>,
+        what: &'static str,
+    },
 }
 
 struct Worker {
@@ -231,7 +251,10 @@ impl Worker {
     }
 
     fn new(mut bus: Box<dyn Bus>) -> Self {
-        let status = bus.call(&format!("{SERVICE}/device/getStatus"), json!({ "subscribe": true }));
+        let status = bus.call(
+            &format!("{SERVICE}/device/getStatus"),
+            json!({ "subscribe": true }),
+        );
         Self {
             bus,
             calls: HashMap::from([(status, Purpose::Status)]),
@@ -254,7 +277,14 @@ impl Worker {
 
     fn once(&mut self, method: &str, address: Option<&str>, what: &'static str) {
         let payload = address.map_or_else(|| json!({}), |a| json!({ "address": a }));
-        self.call(method, payload, Purpose::Once { address: address.map(str::to_owned), what });
+        self.call(
+            method,
+            payload,
+            Purpose::Once {
+                address: address.map(str::to_owned),
+                what,
+            },
+        );
     }
 
     fn retire(&mut self, call: u64) {
@@ -270,14 +300,34 @@ impl Worker {
                 // Discovery and pairing share the radio; inquiry scans slow pairing down.
                 self.stop_searching();
                 self.failures.remove(&address);
-                let call = self.call("adapter/pair", json!({ "address": address, "subscribe": true }), Purpose::Pair(address.clone()));
-                self.ops.insert(address, Op { kind: OpKind::Pairing, call, since: Instant::now(), quiet: false });
+                let call = self.call(
+                    "adapter/pair",
+                    json!({ "address": address, "subscribe": true }),
+                    Purpose::Pair(address.clone()),
+                );
+                self.ops.insert(
+                    address,
+                    Op {
+                        kind: OpKind::Pairing,
+                        call,
+                        since: Instant::now(),
+                        quiet: false,
+                    },
+                );
             }
             Command::Connect(address) => self.connect(address, false),
             Command::Disconnect(address) => {
                 self.failures.remove(&address);
                 self.once("hid/disconnect", Some(&address), "disconnect");
-                self.ops.insert(address, Op { kind: OpKind::Disconnecting, call: 0, since: Instant::now(), quiet: false });
+                self.ops.insert(
+                    address,
+                    Op {
+                        kind: OpKind::Disconnecting,
+                        call: 0,
+                        since: Instant::now(),
+                        quiet: false,
+                    },
+                );
             }
             Command::Forget(address) => {
                 self.failures.remove(&address);
@@ -310,8 +360,20 @@ impl Worker {
             self.failures.remove(&address);
         }
         // Kept, never cancelled: dropping the subscription may count as letting go of the device.
-        let call = self.call("hid/connect", json!({ "address": address, "subscribe": true }), Purpose::Connect(address.clone()));
-        self.ops.insert(address, Op { kind: OpKind::Connecting, call, since: Instant::now(), quiet });
+        let call = self.call(
+            "hid/connect",
+            json!({ "address": address, "subscribe": true }),
+            Purpose::Connect(address.clone()),
+        );
+        self.ops.insert(
+            address,
+            Op {
+                kind: OpKind::Connecting,
+                call,
+                since: Instant::now(),
+                quiet,
+            },
+        );
     }
 
     fn fail(&mut self, address: &str, message: String) {
@@ -323,7 +385,9 @@ impl Worker {
     }
 
     fn reply(&mut self, reply: Reply) {
-        let Some(purpose) = self.calls.get(&reply.call).cloned() else { return };
+        let Some(purpose) = self.calls.get(&reply.call).cloned() else {
+            return;
+        };
         let payload = &reply.payload;
         let ok = payload["returnValue"].as_bool().unwrap_or(true);
         match purpose {
@@ -339,7 +403,12 @@ impl Worker {
             }
             Purpose::Pair(address) => self.pair_reply(reply.call, &address, payload),
             Purpose::Connect(address) => {
-                if !ok && self.ops.get(&address).is_some_and(|op| op.call == reply.call) {
+                if !ok
+                    && self
+                        .ops
+                        .get(&address)
+                        .is_some_and(|op| op.call == reply.call)
+                {
                     self.retire(reply.call);
                     self.fail(&address, error_text(payload));
                 } else if !ok {
@@ -377,7 +446,10 @@ impl Worker {
                     self.fail(address, error_text(payload));
                 }
             }
-            Some(request @ ("displayPinCode" | "displayPasskey" | "confirmPasskey" | "confirmPassKey" | "enterPinCode" | "enterPasskey")) => {
+            Some(
+                request @ ("displayPinCode" | "displayPasskey" | "confirmPasskey"
+                | "confirmPassKey" | "enterPinCode" | "enterPasskey"),
+            ) => {
                 eprintln!("bluetooth: {address} asked for {request}");
                 self.retire(call);
                 self.once("adapter/cancelPairing", Some(address), "cancel pairing");
@@ -411,7 +483,8 @@ impl Worker {
         }
         // A quiet reconnect can succeed after an earlier attempt failed.
         let known = &self.known;
-        self.failures.retain(|address, _| !known.iter().any(|k| &k.address == address && k.connected));
+        self.failures
+            .retain(|address, _| !known.iter().any(|k| &k.address == address && k.connected));
     }
 
     fn housekeep(&mut self, now: Instant) {
@@ -430,11 +503,18 @@ impl Worker {
                 OpKind::Pairing => {
                     self.retire(op.call);
                     self.once("adapter/cancelPairing", Some(&address), "cancel pairing");
-                    self.fail(&address, "Pairing timed out. Put the controller back in pairing mode and try again.".into());
+                    self.fail(
+                        &address,
+                        "Pairing timed out. Put the controller back in pairing mode and try again."
+                            .into(),
+                    );
                 }
                 OpKind::Connecting => {
                     self.retire(op.call);
-                    self.fail(&address, "It didn't connect. Make sure it's on and in range.".into());
+                    self.fail(
+                        &address,
+                        "It didn't connect. Make sure it's on and in range.".into(),
+                    );
                 }
                 OpKind::Disconnecting => {
                     self.ops.remove(&address);
@@ -446,7 +526,12 @@ impl Worker {
             let idle: Vec<String> = self
                 .known
                 .iter()
-                .filter(|k| k.paired && !k.connected && self.is_controller(k) && !self.ops.contains_key(&k.address))
+                .filter(|k| {
+                    k.paired
+                        && !k.connected
+                        && self.is_controller(k)
+                        && !self.ops.contains_key(&k.address)
+                })
                 .map(|k| k.address.clone())
                 .collect();
             for address in idle {
@@ -474,22 +559,42 @@ impl Worker {
                 (None, None) => Status::Nearby,
             };
             let controller = self.is_controller(known);
-            let device = Device { address: known.address.clone(), name: known.name.clone(), controller, status };
+            let device = Device {
+                address: known.address.clone(),
+                name: known.name.clone(),
+                controller,
+                status,
+            };
             if known.paired && controller {
                 paired.push(device);
             } else if !known.paired && !known.name.is_empty() {
                 nearby.push(device);
             }
         }
-        paired.sort_by(|a, b| (b.status == Status::Connected).cmp(&(a.status == Status::Connected)).then_with(|| a.name.cmp(&b.name)));
-        nearby.sort_by(|a, b| b.controller.cmp(&a.controller).then_with(|| a.name.cmp(&b.name)));
-        Snapshot { unavailable: self.unavailable.clone(), searching: self.searching.is_some(), paired, nearby }
+        paired.sort_by(|a, b| {
+            (b.status == Status::Connected)
+                .cmp(&(a.status == Status::Connected))
+                .then_with(|| a.name.cmp(&b.name))
+        });
+        nearby.sort_by(|a, b| {
+            b.controller
+                .cmp(&a.controller)
+                .then_with(|| a.name.cmp(&b.name))
+        });
+        Snapshot {
+            unavailable: self.unavailable.clone(),
+            searching: self.searching.is_some(),
+            paired,
+            nearby,
+        }
     }
 }
 
 fn known(device: &Value) -> Option<Known> {
     let address = device["address"].as_str()?.to_owned();
-    let connected = device["connectedProfiles"].as_array().is_some_and(|p| p.iter().any(|p| p == "hid"));
+    let connected = device["connectedProfiles"]
+        .as_array()
+        .is_some_and(|p| p.iter().any(|p| p == "hid"));
     Some(Known {
         name: device["name"].as_str().unwrap_or_default().to_owned(),
         paired: device["paired"].as_bool().unwrap_or(false),
@@ -516,9 +621,18 @@ fn looks_like_controller(class: u32, name: &str) -> bool {
         return true;
     }
     let name = name.to_lowercase();
-    ["controller", "gamepad", "xbox", "8bitdo", "dualsense", "dualshock", "joy-con", "stadia"]
-        .iter()
-        .any(|word| name.contains(word))
+    [
+        "controller",
+        "gamepad",
+        "xbox",
+        "8bitdo",
+        "dualsense",
+        "dualshock",
+        "joy-con",
+        "stadia",
+    ]
+    .iter()
+    .any(|word| name.contains(word))
 }
 
 #[cfg(any(test, feature = "sim"))]
@@ -571,16 +685,58 @@ mod fake {
                 off: false,
             };
             let mut devices = vec![
-                device("AA:00:00:00:00:01", "LG Magic Remote", 0x00_250c, true, true, true),
+                device(
+                    "AA:00:00:00:00:01",
+                    "LG Magic Remote",
+                    0x00_250c,
+                    true,
+                    true,
+                    true,
+                ),
                 device("AA:00:00:00:00:02", "LG SK6F", 0x24_0414, true, false, true),
-                device("AA:00:00:00:00:03", "8BitDo Pro 2", 0x00_2508, true, false, true),
-                device("AA:00:00:00:00:04", "Xbox Wireless Controller", 0x00_2508, false, false, false),
-                device("AA:00:00:00:00:05", "DualSense Wireless Controller", 0x00_2508, false, false, false),
-                device("AA:00:00:00:00:06", "Pixel 8", 0x5a_020c, false, false, false),
+                device(
+                    "AA:00:00:00:00:03",
+                    "8BitDo Pro 2",
+                    0x00_2508,
+                    true,
+                    false,
+                    true,
+                ),
+                device(
+                    "AA:00:00:00:00:04",
+                    "Xbox Wireless Controller",
+                    0x00_2508,
+                    false,
+                    false,
+                    false,
+                ),
+                device(
+                    "AA:00:00:00:00:05",
+                    "DualSense Wireless Controller",
+                    0x00_2508,
+                    false,
+                    false,
+                    false,
+                ),
+                device(
+                    "AA:00:00:00:00:06",
+                    "Pixel 8",
+                    0x5a_020c,
+                    false,
+                    false,
+                    false,
+                ),
             ];
             devices[2].off = true;
             devices[5].refuses = Some("Authentication Rejected");
-            Self { replies, unit, next: 1, status: None, devices, due: Vec::new() }
+            Self {
+                replies,
+                unit,
+                next: 1,
+                status: None,
+                devices,
+                due: Vec::new(),
+            }
         }
 
         fn send(&self, call: u64, payload: Value) {
@@ -635,12 +791,24 @@ mod fake {
                 }
                 ("adapter/pair", Some(index)) => {
                     self.send(call, json!({ "returnValue": true, "subscribed": true }));
-                    self.after(2000, Event::Paired { call, device: index });
+                    self.after(
+                        2000,
+                        Event::Paired {
+                            call,
+                            device: index,
+                        },
+                    );
                 }
                 ("hid/connect", Some(index)) => {
                     self.send(call, json!({ "returnValue": true, "subscribed": true }));
                     if !self.devices[index].off {
-                        self.after(1000, Event::Connected { call, device: index });
+                        self.after(
+                            1000,
+                            Event::Connected {
+                                call,
+                                device: index,
+                            },
+                        );
                     }
                 }
                 ("hid/disconnect", Some(index)) => {
@@ -666,7 +834,9 @@ mod fake {
 
         fn tick(&mut self) {
             let now = Instant::now();
-            let (due, later): (Vec<_>, Vec<_>) = std::mem::take(&mut self.due).into_iter().partition(|(at, _)| *at <= now);
+            let (due, later): (Vec<_>, Vec<_>) = std::mem::take(&mut self.due)
+                .into_iter()
+                .partition(|(at, _)| *at <= now);
             self.due = later;
             for (_, event) in due {
                 match event {
@@ -677,7 +847,10 @@ mod fake {
                         }
                         None => {
                             self.devices[device].paired = true;
-                            self.send(call, json!({ "request": "endPairing", "returnValue": true }));
+                            self.send(
+                                call,
+                                json!({ "request": "endPairing", "returnValue": true }),
+                            );
                         }
                     },
                     Event::Connected { call, device } => {
@@ -698,11 +871,18 @@ mod tests {
 
     fn worker() -> (Worker, Receiver<Reply>) {
         let (tx, rx) = channel();
-        (Worker::new(Box::new(fake::Fake::new(tx, Duration::from_micros(1)))), rx)
+        (
+            Worker::new(Box::new(fake::Fake::new(tx, Duration::from_micros(1)))),
+            rx,
+        )
     }
 
     /// Runs the worker until `done` holds or a second passes.
-    fn until(worker: &mut Worker, replies: &Receiver<Reply>, done: impl Fn(&Snapshot) -> bool) -> Snapshot {
+    fn until(
+        worker: &mut Worker,
+        replies: &Receiver<Reply>,
+        done: impl Fn(&Snapshot) -> bool,
+    ) -> Snapshot {
         let deadline = Instant::now() + Duration::from_secs(1);
         loop {
             while let Ok(reply) = replies.try_recv() {
@@ -718,7 +898,12 @@ mod tests {
     }
 
     fn status_of(snapshot: &Snapshot, name: &str) -> Option<Status> {
-        snapshot.paired.iter().chain(&snapshot.nearby).find(|d| d.name == name).map(|d| d.status.clone())
+        snapshot
+            .paired
+            .iter()
+            .chain(&snapshot.nearby)
+            .find(|d| d.name == name)
+            .map(|d| d.status.clone())
     }
 
     #[test]
@@ -731,7 +916,14 @@ mod tests {
         let snapshot = until(&mut worker, &replies, |s| s.nearby.len() == 3);
         assert!(snapshot.searching);
         let names: Vec<&str> = snapshot.nearby.iter().map(|d| d.name.as_str()).collect();
-        assert_eq!(names, ["DualSense Wireless Controller", "Xbox Wireless Controller", "Pixel 8"]);
+        assert_eq!(
+            names,
+            [
+                "DualSense Wireless Controller",
+                "Xbox Wireless Controller",
+                "Pixel 8"
+            ]
+        );
     }
 
     #[test]
@@ -740,14 +932,25 @@ mod tests {
         worker.command(Command::Open);
         until(&mut worker, &replies, |s| s.nearby.len() == 3);
         worker.command(Command::Pair("AA:00:00:00:00:04".into()));
-        assert_eq!(status_of(&worker.snapshot(), "Xbox Wireless Controller"), Some(Status::Pairing));
+        assert_eq!(
+            status_of(&worker.snapshot(), "Xbox Wireless Controller"),
+            Some(Status::Pairing)
+        );
         assert!(!worker.snapshot().searching, "pairing stops the search");
         let snapshot = until(&mut worker, &replies, |s| s.connected() == 1);
-        assert_eq!(status_of(&snapshot, "Xbox Wireless Controller"), Some(Status::Connected));
+        assert_eq!(
+            status_of(&snapshot, "Xbox Wireless Controller"),
+            Some(Status::Connected)
+        );
 
         worker.command(Command::Pair("AA:00:00:00:00:06".into()));
-        let snapshot = until(&mut worker, &replies, |s| matches!(status_of(s, "Pixel 8"), Some(Status::Failed(_))));
-        assert_eq!(status_of(&snapshot, "Pixel 8"), Some(Status::Failed("Authentication Rejected".into())));
+        let snapshot = until(&mut worker, &replies, |s| {
+            matches!(status_of(s, "Pixel 8"), Some(Status::Failed(_)))
+        });
+        assert_eq!(
+            status_of(&snapshot, "Pixel 8"),
+            Some(Status::Failed("Authentication Rejected".into()))
+        );
     }
 
     #[test]
@@ -758,11 +961,23 @@ mod tests {
         worker.command(Command::Pair("AA:00:00:00:00:05".into()));
         until(&mut worker, &replies, |s| s.connected() == 1);
         worker.command(Command::Disconnect("AA:00:00:00:00:05".into()));
-        let snapshot = until(&mut worker, &replies, |s| s.connected() == 0 && !matches!(status_of(s, "DualSense Wireless Controller"), Some(Status::Disconnecting)));
-        assert_eq!(status_of(&snapshot, "DualSense Wireless Controller"), Some(Status::Paired));
+        let snapshot = until(&mut worker, &replies, |s| {
+            s.connected() == 0
+                && !matches!(
+                    status_of(s, "DualSense Wireless Controller"),
+                    Some(Status::Disconnecting)
+                )
+        });
+        assert_eq!(
+            status_of(&snapshot, "DualSense Wireless Controller"),
+            Some(Status::Paired)
+        );
         worker.command(Command::Forget("AA:00:00:00:00:05".into()));
         let snapshot = until(&mut worker, &replies, |s| s.paired.len() == 1);
-        assert_eq!(status_of(&snapshot, "DualSense Wireless Controller"), Some(Status::Nearby));
+        assert_eq!(
+            status_of(&snapshot, "DualSense Wireless Controller"),
+            Some(Status::Nearby)
+        );
     }
 
     #[test]
@@ -770,9 +985,15 @@ mod tests {
         let (mut worker, replies) = worker();
         until(&mut worker, &replies, |s| !s.paired.is_empty());
         worker.housekeep(Instant::now() + RECONNECT_EVERY * 2);
-        assert_eq!(status_of(&worker.snapshot(), "8BitDo Pro 2"), Some(Status::Paired));
+        assert_eq!(
+            status_of(&worker.snapshot(), "8BitDo Pro 2"),
+            Some(Status::Paired)
+        );
         worker.housekeep(Instant::now() + RECONNECT_EVERY * 2 + GIVE_UP_AFTER * 2);
-        assert_eq!(status_of(&worker.snapshot(), "8BitDo Pro 2"), Some(Status::Paired));
+        assert_eq!(
+            status_of(&worker.snapshot(), "8BitDo Pro 2"),
+            Some(Status::Paired)
+        );
     }
 
     #[test]

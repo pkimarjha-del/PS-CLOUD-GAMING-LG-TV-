@@ -63,6 +63,8 @@ This repository adds the TV side:
 - Sign-out, from the user's name in the library header.
 
 **Library**
+- A PS5/Xbox-inspired console dashboard with blue/green mode accents, animated startup transitions,
+  a live clock, and a horizontal focused game row.
 - The games in your GeForce NOW library, with box art.
 - Search, genre filter, and sort by recently played or A–Z. The sort order is remembered.
 - HDR tags on tiles for games that stream in HDR.
@@ -86,7 +88,8 @@ This repository adds the TV side:
   They are applied when the next game starts.
 - A GeForce NOW server-region selector in the library header. Region changes are saved in the core
   and apply to the next game.
-- Artwork cache is capped at 128 MiB; excess cached images are evicted automatically.
+- Artwork storage is capped at 40 MiB with LRU eviction; in-memory game-cover textures are bounded
+  across both libraries. Stale temporary files and old logs are cleaned at startup and after streams.
 - A stats overlay: profile, server, fps, bitrate, ping, jitter, packet loss, decode time and
   display lag.
 - The stream menu: stats, the keyboard, and ending the session.

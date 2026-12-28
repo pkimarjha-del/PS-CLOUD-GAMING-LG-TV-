@@ -83,7 +83,11 @@ impl Stats {
             presented,
             self.full,
             self.lag_sum / self.lag_samples.max(1),
-            if self.lag_samples > 0 { self.lag_min } else { 0 },
+            if self.lag_samples > 0 {
+                self.lag_min
+            } else {
+                0
+            },
             self.lag_max,
             self.sink_displayed,
             self.sink_dropped,
@@ -124,7 +128,8 @@ impl VideoDecoder for StarfishDecoder {
                     let now = i64::try_from(self.opened.elapsed().as_nanos()).unwrap_or(i64::MAX);
                     let lag = (now - pts) / 1_000_000;
                     let stats = &mut self.stats;
-                    (stats.lag_min, stats.lag_max) = (stats.lag_min.min(lag), stats.lag_max.max(lag));
+                    (stats.lag_min, stats.lag_max) =
+                        (stats.lag_min.min(lag), stats.lag_max.max(lag));
                     stats.lag_sum += lag;
                     stats.lag_samples += 1;
                     sample_lag(&mut self.lag_window, lag);
@@ -162,10 +167,21 @@ pub fn decoder_factory(app_id: String, display: Rect) -> Arc<DecoderFactory> {
         };
         let video = StarfishVideo::open(OpenConfig {
             app_id: app_id.clone(),
-            payload: tuned(LoadPayload::live(codec, config.width, config.height, config.fps)),
+            payload: tuned(LoadPayload::live(
+                codec,
+                config.width,
+                config.height,
+                config.fps,
+            )),
             display,
         })?;
-        Ok(Box::new(StarfishDecoder { video, opened: Instant::now(), presented: 0, stats: Stats::new(), lag_window: (Instant::now(), 0, 0) }) as Box<dyn VideoDecoder>)
+        Ok(Box::new(StarfishDecoder {
+            video,
+            opened: Instant::now(),
+            presented: 0,
+            stats: Stats::new(),
+            lag_window: (Instant::now(), 0, 0),
+        }) as Box<dyn VideoDecoder>)
     })
 }
 
@@ -175,15 +191,23 @@ pub fn decoder_factory(app_id: String, display: Rect) -> Arc<DecoderFactory> {
 const TUNING_FILE: &str = "/tmp/io.github.gfnwebos.starfish";
 
 fn tuned(mut payload: LoadPayload) -> LoadPayload {
-    let Ok(tuning) = std::fs::read_to_string(TUNING_FILE) else { return payload };
+    let Ok(tuning) = std::fs::read_to_string(TUNING_FILE) else {
+        return payload;
+    };
     for line in tuning.lines() {
-        let Some((key, value)) = line.split_once('=') else { continue };
+        let Some((key, value)) = line.split_once('=') else {
+            continue;
+        };
         let (key, value) = (key.trim(), value.trim());
         let flag = value == "true";
         match key {
             "provider" => payload.provider = value.to_owned(),
-            "contents_type" => payload.contents_type = if value == "LIVE" { "LIVE" } else { "WEBRTC" },
-            "video_buffer_max" => payload.video_buffer_max = value.parse().unwrap_or(payload.video_buffer_max),
+            "contents_type" => {
+                payload.contents_type = if value == "LIVE" { "LIVE" } else { "WEBRTC" }
+            }
+            "video_buffer_max" => {
+                payload.video_buffer_max = value.parse().unwrap_or(payload.video_buffer_max)
+            }
             "low_delay" => payload.low_delay = flag,
             "audio_sync" => payload.audio_sync = flag,
             "pause_at_decode_time" => payload.pause_at_decode_time = flag,

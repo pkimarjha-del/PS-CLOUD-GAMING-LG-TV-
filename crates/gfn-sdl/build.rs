@@ -12,7 +12,9 @@ fn main() {
     let output = std::process::Command::new(&config)
         .arg("--libs")
         .output()
-        .unwrap_or_else(|e| panic!("{config} --libs: {e} (install SDL2, e.g. `brew install sdl2`)"));
+        .unwrap_or_else(|e| {
+            panic!("{config} --libs: {e} (install SDL2, e.g. `brew install sdl2`)")
+        });
     for flag in String::from_utf8_lossy(&output.stdout).split_whitespace() {
         if let Some(dir) = flag.strip_prefix("-L") {
             println!("cargo:rustc-link-search=native={dir}");

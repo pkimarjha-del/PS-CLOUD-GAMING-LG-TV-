@@ -50,6 +50,8 @@ core_target="$root/target/opennow-core"
 (
     cd "$root/vendor/OpenNOW/native/opennow-core"
     CARGO_TARGET_ARM_UNKNOWN_LINUX_GNUEABI_RUSTFLAGS="-C target-cpu=cortex-a9 -C target-feature=-neon -C force-frame-pointers=yes --cfg getrandom_backend=\"linux_raw\"" \
+        CARGO_PROFILE_RELEASE_OPT_LEVEL=z CARGO_PROFILE_RELEASE_LTO=true \
+        CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1 CARGO_PROFILE_RELEASE_STRIP=true \
         cargo "+$WEBOS_RUST_TOOLCHAIN" build "${WEBOS_CARGO_ARGS[@]}" --release --bin opennow-core --target-dir "$core_target"
 )
 
@@ -66,4 +68,5 @@ for binary in "$out/gfn-app" "$out/gfn-probe" "$core"; do
     fi
 done
 
+"$WEBOS_SDK/bin/arm-webos-linux-gnueabi-strip" --strip-unneeded "$out/gfn-app" "$out/gfn-probe" "$core"
 python3 "$root/scripts/mkipk.py" "$out/gfn-app" "$root/build" "$out/gfn-probe" "$core"

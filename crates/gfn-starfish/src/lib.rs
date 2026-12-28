@@ -49,10 +49,18 @@ pub enum FeedResult {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Event {
-    FrameReady { pts: i64 },
-    Error { code: i64, message: String },
+    FrameReady {
+        pts: i64,
+    },
+    Error {
+        code: i64,
+        message: String,
+    },
     /// Everything else; the message is logged where it arrives, so it is not carried.
-    Other { kind: c_int, num: i64 },
+    Other {
+        kind: c_int,
+        num: i64,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -64,7 +72,12 @@ pub struct Rect {
 }
 
 impl Rect {
-    pub const FULL_HD: Rect = Rect { x: 0, y: 0, w: 1920, h: 1080 };
+    pub const FULL_HD: Rect = Rect {
+        x: 0,
+        y: 0,
+        w: 1920,
+        h: 1080,
+    };
 }
 
 #[derive(Debug, Clone)]
@@ -130,7 +143,9 @@ impl StarfishVideo {
     pub fn open(config: OpenConfig) -> Result<Self, String> {
         let plane = video_plane();
         if plane == VideoPlane::None {
-            return Err("no video plane binding (neither libAcbAPI nor SDL exported window)".into());
+            return Err(
+                "no video plane binding (neither libAcbAPI nor SDL exported window)".into(),
+            );
         }
         let window_id = if plane == VideoPlane::Exported {
             let id = unsafe { sys::vp_create_window() };
@@ -143,7 +158,8 @@ impl StarfishVideo {
         };
 
         let app_id = CString::new(config.app_id.clone()).map_err(|_| "app id contains NUL")?;
-        let acb = plane == VideoPlane::Acb && unsafe { sys::acb_create(app_id.as_ptr(), PLAYER_TYPE_MSE) } != 0;
+        let acb = plane == VideoPlane::Acb
+            && unsafe { sys::acb_create(app_id.as_ptr(), PLAYER_TYPE_MSE) } != 0;
         if plane == VideoPlane::Acb && !acb {
             unsafe { sys::vp_destroy_window() };
             return Err("AcbAPI_create/initialize failed".into());
@@ -151,7 +167,11 @@ impl StarfishVideo {
 
         let epoch = NEXT_EPOCH.fetch_add(1, Ordering::Relaxed);
         let (tx, rx) = sync_channel(EVENT_BACKLOG);
-        *lock_session() = Some(SessionState { epoch, events: Some(tx), ..Default::default() });
+        *lock_session() = Some(SessionState {
+            epoch,
+            events: Some(tx),
+            ..Default::default()
+        });
 
         let json = config.payload.to_json(&config.app_id, window_id.as_deref());
         eprintln!("starfish: load epoch={epoch} {json}");
@@ -245,7 +265,11 @@ impl StarfishVideo {
             let Some(state) = session.as_ref().filter(|s| s.epoch == self.epoch) else {
                 return;
             };
-            (state.media_id.clone(), state.source_info.clone(), state.frames)
+            (
+                state.media_id.clone(),
+                state.source_info.clone(),
+                state.frames,
+            )
         };
         if self.stage == Stage::Playing {
             if let Some(id) = media_id {
@@ -257,7 +281,9 @@ impl StarfishVideo {
             if let Some(info) = source_info {
                 if unsafe { sys::acb_send_video_data(info.as_ptr()) } != -1 {
                     let r = self.display;
-                    unsafe { sys::acb_start(r.x as c_long, r.y as c_long, r.w as c_long, r.h as c_long) };
+                    unsafe {
+                        sys::acb_start(r.x as c_long, r.y as c_long, r.w as c_long, r.h as c_long)
+                    };
                     self.stage = Stage::Streaming;
                 }
             }
@@ -278,7 +304,10 @@ impl StarfishVideo {
     }
 
     pub fn frames_presented(&self) -> u64 {
-        lock_session().as_ref().filter(|s| s.epoch == self.epoch).map_or(0, |s| s.frames)
+        lock_session()
+            .as_ref()
+            .filter(|s| s.epoch == self.epoch)
+            .map_or(0, |s| s.frames)
     }
 }
 
@@ -306,7 +335,9 @@ impl Drop for StarfishVideo {
             if !(gate_proven && unload_completed) || unsafe { sys::sf_destroy() } == 0 {
                 unsafe { sys::sf_quarantine() };
                 QUARANTINED.store(true, Ordering::Relaxed);
-                eprintln!("starfish: quarantined (gate proven={gate_proven}, unload completed={unload_completed})");
+                eprintln!(
+                    "starfish: quarantined (gate proven={gate_proven}, unload completed={unload_completed})"
+                );
             }
         }
         unsafe { sys::vp_destroy_window() };
@@ -318,7 +349,9 @@ impl Drop for StarfishVideo {
 }
 
 fn lock_session() -> std::sync::MutexGuard<'static, Option<SessionState>> {
-    SESSION.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    SESSION
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 fn between<'a>(haystack: &'a str, open: &str, close: char) -> Option<&'a str> {
@@ -345,16 +378,23 @@ fn on_pipeline_event(epoch: c_uint, kind: c_int, num: i64, message: &str) {
         state.load_completed = true;
     }
     if state.media_id.is_none() {
-        let id = between(message, "\"context\":\"", '"').or_else(|| between(message, "\"mediaId\":\"", '"'));
+        let id = between(message, "\"context\":\"", '"')
+            .or_else(|| between(message, "\"mediaId\":\"", '"'));
         state.media_id = id.and_then(|id| CString::new(id).ok());
     }
     // ACB wants the pipeline's sourceInfo envelope verbatim, never a re-encoded copy.
-    if state.source_info.is_none() && message.contains("\"video\":") && message.contains("\"context\":") {
+    if state.source_info.is_none()
+        && message.contains("\"video\":")
+        && message.contains("\"context\":")
+    {
         state.source_info = CString::new(message).ok();
     }
     let event = match kind {
         CB_FRAME_READY => Event::FrameReady { pts: num },
-        CB_ERROR => Event::Error { code: num, message: message.to_owned() },
+        CB_ERROR => Event::Error {
+            code: num,
+            message: message.to_owned(),
+        },
         _ => Event::Other { kind, num },
     };
     if let Some(events) = &state.events {
@@ -368,7 +408,11 @@ fn on_pipeline_event(epoch: c_uint, kind: c_int, num: i64, message: &str) {
 #[unsafe(no_mangle)]
 pub extern "C" fn sf_on_event(epoch: c_uint, kind: c_int, num: i64, message: *const c_char) {
     let _ = std::panic::catch_unwind(|| {
-        let message = if message.is_null() { Cow::Borrowed("") } else { unsafe { CStr::from_ptr(message) }.to_string_lossy() };
+        let message = if message.is_null() {
+            Cow::Borrowed("")
+        } else {
+            unsafe { CStr::from_ptr(message) }.to_string_lossy()
+        };
         on_pipeline_event(epoch, kind, num, &message);
     });
 }
@@ -376,7 +420,13 @@ pub extern "C" fn sf_on_event(epoch: c_uint, kind: c_int, num: i64, message: *co
 /// Called by `native/starfish.c` on a libAcbAPI thread. ACB replies are diagnostics only.
 #[unsafe(no_mangle)]
 pub extern "C" fn acb_on_event(event: c_long, reply: *const c_char) {
-    let reply = if reply.is_null() { String::new() } else { unsafe { CStr::from_ptr(reply) }.to_string_lossy().into_owned() };
+    let reply = if reply.is_null() {
+        String::new()
+    } else {
+        unsafe { CStr::from_ptr(reply) }
+            .to_string_lossy()
+            .into_owned()
+    };
     eprintln!("starfish: acb event={event} {reply}");
 }
 
@@ -389,9 +439,15 @@ mod tests {
 
     #[test]
     fn events_for_a_retired_epoch_are_ignored() {
-        let _serial = SERIAL.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _serial = SERIAL
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let (tx, rx) = sync_channel(EVENT_BACKLOG);
-        *lock_session() = Some(SessionState { epoch: 7, events: Some(tx), ..Default::default() });
+        *lock_session() = Some(SessionState {
+            epoch: 7,
+            events: Some(tx),
+            ..Default::default()
+        });
         on_pipeline_event(6, CB_FRAME_READY, 1, "");
         on_pipeline_event(7, CB_FRAME_READY, 2, "");
         assert_eq!(rx.try_recv(), Ok(Event::FrameReady { pts: 2 }));
@@ -401,9 +457,15 @@ mod tests {
 
     #[test]
     fn captures_media_id_and_source_info_verbatim() {
-        let _serial = SERIAL.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _serial = SERIAL
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let (tx, _rx) = sync_channel(EVENT_BACKLOG);
-        *lock_session() = Some(SessionState { epoch: 9, events: Some(tx), ..Default::default() });
+        *lock_session() = Some(SessionState {
+            epoch: 9,
+            events: Some(tx),
+            ..Default::default()
+        });
         let info = r#"{"sourceInfo":{"context":"_abc123","video":{"width":1920}}}"#;
         on_pipeline_event(9, 5, 0, info);
         let session = lock_session();

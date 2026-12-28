@@ -3,9 +3,9 @@
 //! ends it. Core calls block for up to a minute and the engine's `start` blocks on RTSP, so none
 //! of this may run on the UI thread.
 
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
-use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gfn_core_client::CoreClient;
@@ -14,8 +14,8 @@ use opennow_streamer_core::Engine;
 use opennow_streamer_protocol::Command;
 use serde_json::{Value, json};
 
-use crate::{Update, Updates};
 use crate::settings::StreamSettings;
+use crate::{Update, Updates};
 
 const POLL_INTERVAL: Duration = Duration::from_millis(1500);
 const ENGINE_PROTOCOL_VERSION: u64 = 7;
@@ -25,7 +25,10 @@ pub enum Progress {
     Status(String),
     Queue(i64),
     /// The account already holds a seat (`app_id` of what runs there); answer on `reply`.
-    Conflict { app_id: String, reply: Sender<Takeover> },
+    Conflict {
+        app_id: String,
+        reply: Sender<Takeover>,
+    },
     /// What the server agreed to stream and where from; sent once, just before `Started`.
     Profile(Profile),
     Started,
@@ -61,10 +64,21 @@ impl Profile {
         let session = &context["session"];
         let negotiated = &session["negotiatedStreamProfile"];
         let settings = &context["settings"];
-        let pick = |key: &str| if negotiated[key].is_null() { &settings[key] } else { &negotiated[key] };
+        let pick = |key: &str| {
+            if negotiated[key].is_null() {
+                &settings[key]
+            } else {
+                &negotiated[key]
+            }
+        };
         let text = |value: &Value| value.as_str().unwrap_or_default().to_owned();
         // `zone` is a host such as eu-netherlands-north.cloudmatchbeta.nvidiagrid.net.
-        let zone = session["zone"].as_str().unwrap_or_default().split('.').next().unwrap_or_default();
+        let zone = session["zone"]
+            .as_str()
+            .unwrap_or_default()
+            .split('.')
+            .next()
+            .unwrap_or_default();
         let server = match &session["serverLocation"] {
             Value::String(location) if !location.is_empty() => location.clone(),
             _ => zone.to_owned(),
@@ -127,19 +141,28 @@ impl Handle {
     }
 }
 
-pub fn start(core: Arc<CoreClient>, runtime: MediaRuntime, launch: Launch, updates: Updates) -> Handle {
+pub fn start(
+    core: Arc<CoreClient>,
+    runtime: MediaRuntime,
+    launch: Launch,
+    updates: Updates,
+) -> Handle {
     let quit = Arc::new(AtomicBool::new(false));
     let thread_quit = Arc::clone(&quit);
     let send = move |progress| {
         let _ = updates.send(Update::Session(progress));
     };
-    let spawned = std::thread::Builder::new().name("gfn-session".into()).spawn({
-        let send = send.clone();
-        move || {
-            let outcome = run(&core, runtime, &launch, &thread_quit, &send);
-            send(Progress::Ended(outcome.err().filter(|error| error != CANCELLED)));
-        }
-    });
+    let spawned = std::thread::Builder::new()
+        .name("gfn-session".into())
+        .spawn({
+            let send = send.clone();
+            move || {
+                let outcome = run(&core, runtime, &launch, &thread_quit, &send);
+                send(Progress::Ended(
+                    outcome.err().filter(|error| error != CANCELLED),
+                ));
+            }
+        });
     if let Err(error) = spawned {
         send(Progress::Ended(Some(format!("session thread: {error}"))));
     }
@@ -151,21 +174,32 @@ type Report<'a> = dyn Fn(Progress) + 'a;
 /// The error a request returns when the user ended the session while it was in flight; not shown.
 const CANCELLED: &str = "cancelled";
 
-fn run(core: &CoreClient, runtime: MediaRuntime, launch: &Launch, quit: &AtomicBool, send: &Report<'_>) -> Result<(), String> {
+fn run(
+    core: &CoreClient,
+    runtime: MediaRuntime,
+    launch: &Launch,
+    quit: &AtomicBool,
+    send: &Report<'_>,
+) -> Result<(), String> {
     // Requests give up when the user ends the session, so Back never waits out a slow request;
     // releasing the seat must not, so it gets its own.
     let call = |method: &str, params: Value, secs: u64| {
-        core.request_unless(method, params, Duration::from_secs(secs), quit).map_err(|e| match e {
-            gfn_core_client::Error::Cancelled => CANCELLED.to_owned(),
-            e => format!("{method}: {e}"),
-        })
+        core.request_unless(method, params, Duration::from_secs(secs), quit)
+            .map_err(|e| match e {
+                gfn_core_client::Error::Cancelled => CANCELLED.to_owned(),
+                e => format!("{method}: {e}"),
+            })
     };
     let release = |method: &str, params: Value, secs: u64| {
-        core.request(method, params, Duration::from_secs(secs)).map_err(|e| format!("{method}: {e}"))
+        core.request(method, params, Duration::from_secs(secs))
+            .map_err(|e| format!("{method}: {e}"))
     };
     let (events_tx, engine_events) = channel();
     let mut engine = Engine::with_media_runtime(events_tx, runtime);
-    let ready = engine_call(&mut engine, json!({"type": "hello", "protocolVersion": ENGINE_PROTOCOL_VERSION}))?;
+    let ready = engine_call(
+        &mut engine,
+        json!({"type": "hello", "protocolVersion": ENGINE_PROTOCOL_VERSION}),
+    )?;
     let mut capabilities = ready["capabilities"].clone();
     capabilities["nativeHdrSupported"] = json!(launch.settings.hdr);
     gfn_sink::set_use_ndl(launch.settings.player == "ndl");
@@ -180,7 +214,12 @@ fn run(core: &CoreClient, runtime: MediaRuntime, launch: &Launch, quit: &AtomicB
         "supportsInGameSettingsPersistence": false, "appLaunchMode": "default",
         "runtimeCapabilities": capabilities, "maxEntitledFps": 0,
     });
-    let created = match core.request_unless("session.create", request.clone(), Duration::from_secs(60), quit) {
+    let created = match core.request_unless(
+        "session.create",
+        request.clone(),
+        Duration::from_secs(60),
+        quit,
+    ) {
         Ok(created) => created,
         Err(gfn_core_client::Error::Rpc { code, .. }) if code == "session_conflict" => {
             match take_over_existing(&call, request, send)? {
@@ -198,14 +237,28 @@ fn run(core: &CoreClient, runtime: MediaRuntime, launch: &Launch, quit: &AtomicB
         }
         Err(error) => return Err(describe(&error)),
     };
-    let mut seat = Seat { call: &call, release: &release, session: created["session"].clone(), stopped: false };
+    let mut seat = Seat {
+        call: &call,
+        release: &release,
+        session: created["session"].clone(),
+        stopped: false,
+    };
 
-    let Some(ready_session) = seat.wait_until_ready(quit, send)? else { return seat.stop() };
+    let Some(ready_session) = seat.wait_until_ready(quit, send)? else {
+        return seat.stop();
+    };
     send(Progress::Status("Connecting".into()));
-    let prepared = call("streamer.prepare", json!({"session": ready_session, "runtimeCapabilities": capabilities}), 15)?;
+    let prepared = call(
+        "streamer.prepare",
+        json!({"session": ready_session, "runtimeCapabilities": capabilities}),
+        15,
+    )?;
     let context = &prepared["context"];
     send(Progress::Profile(Profile::from_context(context)));
-    engine_call(&mut engine, json!({"type": "start", "context": prepared["context"], "microphoneEnabled": false}))?;
+    engine_call(
+        &mut engine,
+        json!({"type": "start", "context": prepared["context"], "microphoneEnabled": false}),
+    )?;
     send(Progress::Started);
 
     let outcome = pump_engine(&engine_events, quit, send);
@@ -224,7 +277,11 @@ fn describe(error: &gfn_core_client::Error) -> String {
 }
 
 /// The account's seat is taken: ask the user whether to resume it or replace it with `request`.
-fn take_over_existing(call: &Call<'_>, request: Value, send: &Report<'_>) -> Result<Option<Value>, String> {
+fn take_over_existing(
+    call: &Call<'_>,
+    request: Value,
+    send: &Report<'_>,
+) -> Result<Option<Value>, String> {
     let listed = call("session.remote.list", json!({}), 30)?;
     let existing = listed["sessions"].as_array().and_then(|s| s.first()).cloned().ok_or(
         "GeForce NOW reports a running session but none was found. Wait a minute and try again.",
@@ -244,14 +301,22 @@ fn take_over_existing(call: &Call<'_>, request: Value, send: &Report<'_>) -> Res
         }
         Takeover::Replace => {
             send(Progress::Status("Ending the running session".into()));
-            call("session.stop", json!({"sessionId": id, "streamingBaseUrl": existing["streamingBaseUrl"]}), 35)?;
+            call(
+                "session.stop",
+                json!({"sessionId": id, "streamingBaseUrl": existing["streamingBaseUrl"]}),
+                35,
+            )?;
             send(Progress::Status("Requesting a cloud seat".into()));
             call("session.create", request, 60).map(Some)
         }
     }
 }
 
-fn take_over_local(call: &Call<'_>, request: Value, send: &Report<'_>) -> Result<Option<Value>, String> {
+fn take_over_local(
+    call: &Call<'_>,
+    request: Value,
+    send: &Report<'_>,
+) -> Result<Option<Value>, String> {
     let active = call("session.active.get", json!({}), 15)?;
     let session = &active["session"];
     if session.is_null() {
@@ -269,11 +334,20 @@ fn take_over_local(call: &Call<'_>, request: Value, send: &Report<'_>) -> Result
         Takeover::Cancel => Ok(None),
         Takeover::Resume => {
             send(Progress::Status("Resuming your session".into()));
-            call("session.poll", json!({"sessionId": id, "streamingBaseUrl": base}), 30).map(Some)
+            call(
+                "session.poll",
+                json!({"sessionId": id, "streamingBaseUrl": base}),
+                30,
+            )
+            .map(Some)
         }
         Takeover::Replace => {
             send(Progress::Status("Ending the running session".into()));
-            call("session.stop", json!({"sessionId": id, "streamingBaseUrl": base}), 35)?;
+            call(
+                "session.stop",
+                json!({"sessionId": id, "streamingBaseUrl": base}),
+                35,
+            )?;
             send(Progress::Status("Requesting a cloud seat".into()));
             call("session.create", request, 60).map(Some)
         }
@@ -296,7 +370,11 @@ impl Seat<'_> {
         self.session["sessionId"].as_str().unwrap_or("?")
     }
 
-    fn wait_until_ready(&mut self, quit: &AtomicBool, send: &Report<'_>) -> Result<Option<Value>, String> {
+    fn wait_until_ready(
+        &mut self,
+        quit: &AtomicBool,
+        send: &Report<'_>,
+    ) -> Result<Option<Value>, String> {
         let mut last_queue = None;
         loop {
             let status = self.session["status"].as_i64().unwrap_or(0);
@@ -309,7 +387,12 @@ impl Seat<'_> {
             let resuming = self.session["resumePending"] == true;
             match status {
                 2 | 3 if queue <= 0 && !resuming => return Ok(Some(self.session.clone())),
-                7.. => return Err(format!("The session ended (status {status}): {}", self.session["error"])),
+                7.. => {
+                    return Err(format!(
+                        "The session ended (status {status}): {}",
+                        self.session["error"]
+                    ));
+                }
                 _ if queue <= 0 && last_queue.is_some() => {
                     send(Progress::Status("Preparing your game".into()));
                     last_queue = None;
@@ -332,7 +415,8 @@ impl Seat<'_> {
         if std::mem::replace(&mut self.stopped, true) {
             return Ok(());
         }
-        let params = json!({"sessionId": self.id(), "streamingBaseUrl": self.session["streamingBaseUrl"]});
+        let params =
+            json!({"sessionId": self.id(), "streamingBaseUrl": self.session["streamingBaseUrl"]});
         (self.release)("session.stop", params, 35).map(|_| ())
     }
 }
@@ -345,7 +429,11 @@ impl Drop for Seat<'_> {
     }
 }
 
-fn pump_engine(events: &Receiver<Value>, quit: &AtomicBool, send: &Report<'_>) -> Result<(), String> {
+fn pump_engine(
+    events: &Receiver<Value>,
+    quit: &AtomicBool,
+    send: &Report<'_>,
+) -> Result<(), String> {
     loop {
         if quit.load(Ordering::Relaxed) {
             return Ok(());
@@ -353,7 +441,9 @@ fn pump_engine(events: &Receiver<Value>, quit: &AtomicBool, send: &Report<'_>) -
         let event = match events.recv_timeout(Duration::from_millis(100)) {
             Ok(event) => event,
             Err(RecvTimeoutError::Timeout) => continue,
-            Err(RecvTimeoutError::Disconnected) => return Err("The stream engine stopped unexpectedly".into()),
+            Err(RecvTimeoutError::Disconnected) => {
+                return Err("The stream engine stopped unexpectedly".into());
+            }
         };
         match event["type"].as_str().unwrap_or("") {
             "status" => {
@@ -366,7 +456,12 @@ fn pump_engine(events: &Receiver<Value>, quit: &AtomicBool, send: &Report<'_>) -
             }
             "overlay-request" => send(Progress::MenuRequested),
             "telemetry" => send(Progress::Stats(Stats::from_telemetry(&event))),
-            "error" => return Err(format!("{}", event["message"].as_str().unwrap_or("stream error"))),
+            "error" => {
+                return Err(format!(
+                    "{}",
+                    event["message"].as_str().unwrap_or("stream error")
+                ));
+            }
             _ => {}
         }
     }
@@ -384,9 +479,15 @@ fn engine_call(engine: &mut Engine, value: Value) -> Result<Value, String> {
     let command = command(value)?;
     let id = command.id.clone();
     let (replies, _) = engine.handle(command);
-    let reply = replies.into_iter().find(|r| r["id"] == id.as_str()).ok_or(format!("engine {kind}: no reply"))?;
+    let reply = replies
+        .into_iter()
+        .find(|r| r["id"] == id.as_str())
+        .ok_or(format!("engine {kind}: no reply"))?;
     if reply["type"] == "error" {
-        return Err(format!("engine {kind}: {} {}", reply["code"], reply["message"]));
+        return Err(format!(
+            "engine {kind}: {} {}",
+            reply["code"], reply["message"]
+        ));
     }
     Ok(reply)
 }
@@ -435,7 +536,9 @@ mod tests {
 
     #[test]
     fn telemetry_keeps_missing_measurements_missing() {
-        let stats = Stats::from_telemetry(&json!({"type": "telemetry", "framesPerSecond": 59.5, "pingMs": null}));
+        let stats = Stats::from_telemetry(
+            &json!({"type": "telemetry", "framesPerSecond": 59.5, "pingMs": null}),
+        );
         assert_eq!(stats.fps, Some(59.5));
         assert_eq!(stats.ping_ms, None);
     }

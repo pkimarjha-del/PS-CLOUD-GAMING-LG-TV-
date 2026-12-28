@@ -11,13 +11,13 @@ mod audio;
 #[cfg(unix)]
 #[cfg_attr(not(all(target_os = "linux", target_arch = "arm")), allow(dead_code))]
 pub mod ndl;
-mod video;
 #[cfg(feature = "sim-video")]
 pub mod sim;
-#[cfg(all(feature = "sim-video", target_os = "macos"))]
-pub mod vt;
 #[cfg(all(target_os = "linux", target_arch = "arm"))]
 pub mod starfish;
+mod video;
+#[cfg(all(feature = "sim-video", target_os = "macos"))]
+pub mod vt;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
@@ -29,8 +29,10 @@ use opennow_streamer_platform_webos::{
 use opennow_streamer_protocol::{CodecCapability, VideoBackendCapability};
 
 pub use gfn_sdl::AudioOut;
+pub use opennow_streamer_platform_webos::{
+    MediaRuntime, MediaStreamConfig, MediaVideoCodec, create_runtime,
+};
 pub use video::{VideoStats, VideoStatsWindow};
-pub use opennow_streamer_platform_webos::{MediaRuntime, MediaStreamConfig, MediaVideoCodec, create_runtime};
 
 /// Milliseconds from handing a frame to the decoder to seeing it on screen, averaged over the last
 /// second; negative while nothing measures it (only the TV's decoder reports presentation).
@@ -88,7 +90,8 @@ pub trait VideoDecoder {
     fn presented_frames(&self) -> u64;
 }
 
-pub type DecoderFactory = dyn Fn(&MediaStreamConfig) -> Result<Box<dyn VideoDecoder>, String> + Send + Sync;
+pub type DecoderFactory =
+    dyn Fn(&MediaStreamConfig) -> Result<Box<dyn VideoDecoder>, String> + Send + Sync;
 
 pub struct SinkBackend {
     name: &'static str,
@@ -111,7 +114,15 @@ impl SinkBackend {
         decoder: Arc<DecoderFactory>,
         audio: Option<Arc<AudioOut>>,
     ) -> Self {
-        Self { name, platform, codecs, hdr_codecs: Vec::new(), decoder, audio, stats: Arc::default() }
+        Self {
+            name,
+            platform,
+            codecs,
+            hdr_codecs: Vec::new(),
+            decoder,
+            audio,
+            stats: Arc::default(),
+        }
     }
 
     pub fn with_hdr(mut self, codecs: Vec<MediaVideoCodec>) -> Self {
@@ -127,26 +138,30 @@ impl SinkBackend {
 
 impl MediaBackend for SinkBackend {
     fn video_backends(&self) -> Vec<VideoBackendCapability> {
-        let codecs = [MediaVideoCodec::H264, MediaVideoCodec::H265, MediaVideoCodec::Av1]
-            .into_iter()
-            .map(|codec| {
-                let available = self.codecs.contains(&codec);
-                let hdr = available && self.hdr_codecs.contains(&codec);
-                let color_qualities = match (available, hdr) {
-                    (false, _) => Vec::new(),
-                    (true, false) => vec!["8bit_420"],
-                    (true, true) => vec!["8bit_420", "10bit_420"],
-                };
-                CodecCapability {
-                    codec: codec.label(),
-                    available,
-                    color_qualities: Some(color_qualities),
-                    hdr_color_qualities: hdr.then(|| vec!["10bit_420"]),
-                    hdr_supported: Some(hdr),
-                    reason: (!available).then_some("not supported by this decoder"),
-                }
-            })
-            .collect();
+        let codecs = [
+            MediaVideoCodec::H264,
+            MediaVideoCodec::H265,
+            MediaVideoCodec::Av1,
+        ]
+        .into_iter()
+        .map(|codec| {
+            let available = self.codecs.contains(&codec);
+            let hdr = available && self.hdr_codecs.contains(&codec);
+            let color_qualities = match (available, hdr) {
+                (false, _) => Vec::new(),
+                (true, false) => vec!["8bit_420"],
+                (true, true) => vec!["8bit_420", "10bit_420"],
+            };
+            CodecCapability {
+                codec: codec.label(),
+                available,
+                color_qualities: Some(color_qualities),
+                hdr_color_qualities: hdr.then(|| vec!["10bit_420"]),
+                hdr_supported: Some(hdr),
+                reason: (!available).then_some("not supported by this decoder"),
+            }
+        })
+        .collect();
         vec![VideoBackendCapability {
             backend: self.name,
             platform: self.platform,
@@ -165,9 +180,16 @@ impl MediaBackend for SinkBackend {
         if !self.codecs.contains(&config.codec) {
             return Err(format!("{} decode is unavailable", config.codec.label()));
         }
-        let ten_bit_hdr = self.hdr_codecs.contains(&config.codec) && config.color_quality.bit_depth() == 10;
-        if config.color_quality.is_444() || (config.color_quality.bit_depth() != 8 && !ten_bit_hdr) || (config.hdr && !ten_bit_hdr) {
-            return Err(format!("unsupported color mode {}", config.color_quality.protocol_name()));
+        let ten_bit_hdr =
+            self.hdr_codecs.contains(&config.codec) && config.color_quality.bit_depth() == 10;
+        if config.color_quality.is_444()
+            || (config.color_quality.bit_depth() != 8 && !ten_bit_hdr)
+            || (config.hdr && !ten_bit_hdr)
+        {
+            return Err(format!(
+                "unsupported color mode {}",
+                config.color_quality.protocol_name()
+            ));
         }
         let video = video::VideoPipeline::start(
             self.name,

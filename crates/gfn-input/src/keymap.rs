@@ -3,7 +3,7 @@
 
 pub fn virtual_key(scancode: i32) -> Option<u16> {
     Some(match scancode {
-        4..=29 => 0x41 + (scancode - 4) as u16,  // A..Z
+        4..=29 => 0x41 + (scancode - 4) as u16,   // A..Z
         30..=38 => 0x31 + (scancode - 30) as u16, // 1..9
         39 => 0x30,
         40 | 88 => 0x0d, // Return, keypad Enter
@@ -23,7 +23,7 @@ pub fn virtual_key(scancode: i32) -> Option<u16> {
         55 => 0xbe,
         56 => 0xbf,
         57 => 0x14,
-        58..=69 => 0x70 + (scancode - 58) as u16,   // F1..F12
+        58..=69 => 0x70 + (scancode - 58) as u16, // F1..F12
         104..=115 => 0x7c + (scancode - 104) as u16, // F13..F24
         70 => 0x2a,
         71 => 0x91,

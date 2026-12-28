@@ -60,6 +60,15 @@ jobs:
           git clone --depth 1 https://github.com/shyim/openxcloud.git /tmp/openxcloud
 
       - run: scripts/build-ipk.sh
+      - name: Enforce the webOS package size limit
+        run: |
+          package="$(find build -maxdepth 1 -name '*.ipk' -type f -print -quit)"
+          test -n "$package"
+          size="$(stat -c '%s' "$package")"
+          test "$size" -lt $((9 * 1024 * 1024)) || {
+            echo "$package is $size bytes; maximum is strictly under 9 MiB" >&2
+            exit 1
+          }
       - uses: actions/upload-artifact@v4
         with:
           name: gfn-xbox-webos-ipk

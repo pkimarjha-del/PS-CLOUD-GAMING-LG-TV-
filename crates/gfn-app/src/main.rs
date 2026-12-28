@@ -22,8 +22,8 @@ mod art;
 mod bluetooth;
 mod crash;
 mod gfx;
-mod qr;
 mod passcode;
+mod qr;
 mod release;
 mod screensaver;
 mod session;
@@ -52,7 +52,10 @@ const CURSOR_SLEEP_MS: &str = "3000";
 
 pub enum Update {
     Account(account::Progress),
-    Art { url: String, pixels: Option<art::Pixels> },
+    Art {
+        url: String,
+        pixels: Option<art::Pixels>,
+    },
     Bluetooth(bluetooth::Snapshot),
     CurrentRegion(Result<String, String>),
     Regions(Result<(Vec<(String, String)>, String), String>),
@@ -86,41 +89,63 @@ impl Updates {
 }
 
 fn flag<'a>(args: &'a [String], name: &str) -> Option<&'a str> {
-    args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).map(String::as_str)
+    args.iter()
+        .position(|a| a == name)
+        .and_then(|i| args.get(i + 1))
+        .map(String::as_str)
 }
 
 /// The simulator's window; the TV's is always its 1920x1080 panel.
 fn window_size(args: &[String]) -> Result<Option<(u32, u32)>, String> {
-    let Some(text) = flag(args, "--window") else { return Ok(None) };
-    let size = text.split_once('x').and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?)));
+    let Some(text) = flag(args, "--window") else {
+        return Ok(None);
+    };
+    let size = text
+        .split_once('x')
+        .and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?)));
     let size = size.filter(|&(w, h): &(u32, u32)| w > 0 && h > 0);
-    size.map(Some).ok_or_else(|| format!("--window {text}: expected WIDTHxHEIGHT, e.g. 1920x1080"))
+    size.map(Some)
+        .ok_or_else(|| format!("--window {text}: expected WIDTHxHEIGHT, e.g. 1920x1080"))
 }
 
 fn config(args: &[String]) -> Result<account::Config, String> {
     let core = match flag(args, "--core") {
         Some(path) => PathBuf::from(path),
-        None => std::env::current_exe().map_err(|e| e.to_string())?.with_file_name("opennow-core"),
+        None => std::env::current_exe()
+            .map_err(|e| e.to_string())?
+            .with_file_name("opennow-core"),
     };
     if !core.is_file() {
-        return Err(format!("{}: no opennow-core there (use --core)", core.display()));
+        return Err(format!(
+            "{}: no opennow-core there (use --core)",
+            core.display()
+        ));
     }
     let data_dir = match flag(args, "--data-dir") {
         Some(dir) => PathBuf::from(dir),
         None => default_data_dir()?,
     };
     let verbose = args.iter().any(|a| a == "--verbose");
-    Ok(account::Config { core, data_dir, verbose })
+    Ok(account::Config {
+        core,
+        data_dir,
+        verbose,
+    })
 }
 
 /// The saved streaming settings, with `--codec` and `--max-bitrate` overriding them for this run.
-fn stream_settings(args: &[String], path: &std::path::Path) -> Result<settings::StreamSettings, String> {
+fn stream_settings(
+    args: &[String],
+    path: &std::path::Path,
+) -> Result<settings::StreamSettings, String> {
     let mut stream = settings::StreamSettings::load(path);
     if let Some(codec) = flag(args, "--codec") {
         stream.codec = codec.to_owned();
     }
     if let Some(value) = flag(args, "--max-bitrate") {
-        stream.max_bitrate_mbps = value.parse().map_err(|_| format!("--max-bitrate {value}: not a whole number"))?;
+        stream.max_bitrate_mbps = value
+            .parse()
+            .map_err(|_| format!("--max-bitrate {value}: not a whole number"))?;
     }
     Ok(stream)
 }
@@ -128,13 +153,16 @@ fn stream_settings(args: &[String], path: &std::path::Path) -> Result<settings::
 /// The installed package's id: ACB binds the video plane to it, and it names the data directory.
 /// webOS runs a native app from `.../usr/palm/applications/<id>/`.
 fn app_id() -> String {
-    std::env::var("APPID").ok().filter(|id| !id.is_empty()).unwrap_or_else(|| {
-        std::env::current_exe()
-            .ok()
-            .and_then(|exe| Some(exe.parent()?.file_name()?.to_str()?.to_owned()))
-            .filter(|_| TV)
-            .unwrap_or_else(|| "io.github.gfnwebos".into())
-    })
+    std::env::var("APPID")
+        .ok()
+        .filter(|id| !id.is_empty())
+        .unwrap_or_else(|| {
+            std::env::current_exe()
+                .ok()
+                .and_then(|exe| Some(exe.parent()?.file_name()?.to_str()?.to_owned()))
+                .filter(|_| TV)
+                .unwrap_or_else(|| "io.github.gfnwebos".into())
+        })
 }
 
 /// Sign-in and caches must outlive reinstalls, so on the TV they live beside the app install,
@@ -201,12 +229,21 @@ fn main() {
 
 fn run(args: &[String]) -> Result<(), String> {
     let config = config(args)?;
-    println!("gfn-webos {} {} {}", release::VERSION, release::COMMIT, release::COMMIT_DATE);
+    let cleanup_dir = config.data_dir.clone();
+    cleanup_transient_files(&config.data_dir, true);
+    println!(
+        "gfn-webos {} {} {}",
+        release::VERSION,
+        release::COMMIT,
+        release::COMMIT_DATE
+    );
     println!("data directory: {}", config.data_dir.display());
     let settings_path = settings::StreamSettings::path(&config.data_dir);
     let stream_settings = stream_settings(args, &settings_path)?;
     let passcode = passcode::Store::load_or_create(&config.data_dir.join("passcode.json"))?;
-    let sdl = gfn_sdl::Sdl::init(gfn_sdl::INIT_VIDEO | gfn_sdl::INIT_AUDIO | gfn_sdl::INIT_GAMECONTROLLER)?;
+    let sdl = gfn_sdl::Sdl::init(
+        gfn_sdl::INIT_VIDEO | gfn_sdl::INIT_AUDIO | gfn_sdl::INIT_GAMECONTROLLER,
+    )?;
     let mut window = if TV {
         gfn_sdl::Window::open(&sdl, "GeForce NOW", 1920, 1080, true, true)?
     } else {
@@ -261,7 +298,13 @@ fn run(args: &[String]) -> Result<(), String> {
     let preview = flag(args, "--preview");
     match preview {
         None => {
-            account::start(config, art_rx, art_tx.clone(), updates_tx.clone(), Arc::clone(&quit));
+            account::start(
+                config,
+                art_rx,
+                art_tx.clone(),
+                updates_tx.clone(),
+                Arc::clone(&quit),
+            );
             release::start(updates_tx.clone());
         }
         Some(_) => art::spawn_files(art_rx, updates_tx.clone()),
@@ -281,8 +324,13 @@ fn run(args: &[String]) -> Result<(), String> {
         app.preview(screen)?;
     }
     if let Some(path) = flag(args, "--screenshot") {
-        let delay = flag(args, "--screenshot-after").and_then(|s| s.parse().ok()).unwrap_or(10.0);
-        app.screenshot_after(std::time::Duration::from_secs_f64(delay), PathBuf::from(path));
+        let delay = flag(args, "--screenshot-after")
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(10.0);
+        app.screenshot_after(
+            std::time::Duration::from_secs_f64(delay),
+            PathBuf::from(path),
+        );
     }
     let mut video = false;
 
@@ -299,7 +347,11 @@ fn run(args: &[String]) -> Result<(), String> {
             (true, false) if TV => STREAM_WAIT_MS,
             _ => 8,
         };
-        let mut next = if idle_wait == 0 { gfn_sdl::poll_event() } else { gfn_sdl::wait_event(idle_wait) };
+        let mut next = if idle_wait == 0 {
+            gfn_sdl::poll_event()
+        } else {
+            gfn_sdl::wait_event(idle_wait)
+        };
         while let Some(event) = next {
             match event {
                 Some(InputEvent::Quit) => {
@@ -330,7 +382,9 @@ fn run(args: &[String]) -> Result<(), String> {
                 }
                 Some(event) => {
                     match event {
-                        InputEvent::ControllerButton { pressed, .. } => controller_use.button(pressed),
+                        InputEvent::ControllerButton { pressed, .. } => {
+                            controller_use.button(pressed)
+                        }
                         InputEvent::ControllerAxis { value, .. } => controller_use.axis(value),
                         _ => {}
                     }
@@ -347,13 +401,33 @@ fn run(args: &[String]) -> Result<(), String> {
                     input.controller_connected(id);
                 }
                 PadEvent::Removed { id } => input.controller_disconnected(id),
-                PadEvent::Button { id, button, pressed } => {
+                PadEvent::Button {
+                    id,
+                    button,
+                    pressed,
+                } => {
                     controller_use.button(pressed);
-                    app.event(InputEvent::ControllerButton { instance_id: id, button, pressed }, &mut input, &window);
+                    app.event(
+                        InputEvent::ControllerButton {
+                            instance_id: id,
+                            button,
+                            pressed,
+                        },
+                        &mut input,
+                        &window,
+                    );
                 }
                 PadEvent::Axis { id, axis, value } => {
                     controller_use.axis(value);
-                    app.event(InputEvent::ControllerAxis { instance_id: id, axis, value }, &mut input, &window);
+                    app.event(
+                        InputEvent::ControllerAxis {
+                            instance_id: id,
+                            axis,
+                            value,
+                        },
+                        &mut input,
+                        &window,
+                    );
                 }
             }
         }
@@ -365,7 +439,11 @@ fn run(args: &[String]) -> Result<(), String> {
             input.tick();
         }
         app.poll_keyboard(&window);
-        let wanted = if app.stream_has_input() { input.pointer() } else { Pointer::Free };
+        let wanted = if app.stream_has_input() {
+            input.pointer()
+        } else {
+            Pointer::Free
+        };
         if wanted != pointer {
             apply_pointer(&mut window, &mut cursors, &mut input, wanted);
             pointer = wanted;
@@ -374,16 +452,76 @@ fn run(args: &[String]) -> Result<(), String> {
             window.drop_video();
             video = false;
         }
-        if app.is_streaming() && frames.as_ref().is_some_and(|slot| upload_next_frame(slot, &mut window)) {
+        if app.is_streaming()
+            && frames
+                .as_ref()
+                .is_some_and(|slot| upload_next_frame(slot, &mut window))
+        {
             video = true;
             app.mark_dirty();
         }
         app.render(&mut window, video, input.is_captured());
     }
+    cleanup_transient_files(&cleanup_dir, false);
     Ok(())
 }
 
-fn apply_pointer(window: &mut gfn_sdl::Window, cursors: &mut SystemCursors, input: &mut InputCapture, pointer: Pointer) {
+pub(crate) fn cleanup_transient_files(data_dir: &std::path::Path, remove_fresh_temps: bool) {
+    let entries = match std::fs::read_dir(data_dir) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+        Err(error) => {
+            eprintln!("cache cleanup {}: {error}", data_dir.display());
+            return;
+        }
+    };
+    let now = std::time::SystemTime::now();
+    for entry in entries {
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(error) => {
+                eprintln!("cache cleanup {}: {error}", data_dir.display());
+                continue;
+            }
+        };
+        let path = entry.path();
+        let metadata = match std::fs::symlink_metadata(&path) {
+            Ok(metadata) if metadata.file_type().is_file() => metadata,
+            Ok(_) => continue,
+            Err(error) => {
+                eprintln!("cache cleanup {}: {error}", path.display());
+                continue;
+            }
+        };
+        let temporary = path
+            .extension()
+            .is_some_and(|ext| ext == "tmp" || ext == "temp")
+            && (remove_fresh_temps
+                || metadata
+                    .modified()
+                    .ok()
+                    .and_then(|modified| now.duration_since(modified).ok())
+                    .is_some_and(|age| age > std::time::Duration::from_secs(60 * 60)));
+        let expired_log = path.extension().is_some_and(|ext| ext == "log")
+            && metadata
+                .modified()
+                .ok()
+                .and_then(|modified| now.duration_since(modified).ok())
+                .is_some_and(|age| age > std::time::Duration::from_secs(7 * 24 * 60 * 60));
+        if (temporary || expired_log)
+            && let Err(error) = std::fs::remove_file(&path)
+        {
+            eprintln!("cache cleanup {}: {error}", path.display());
+        }
+    }
+}
+
+fn apply_pointer(
+    window: &mut gfn_sdl::Window,
+    cursors: &mut SystemCursors,
+    input: &mut InputCapture,
+    pointer: Pointer,
+) {
     let mut relative = pointer == Pointer::Relative && input.relative_available();
     if let Err(error) = window.set_relative_mouse(relative) {
         eprintln!("{error}");
@@ -411,8 +549,13 @@ type Frames = ();
 /// responsive between pictures.
 #[cfg(feature = "sim")]
 fn upload_next_frame(slot: &Frames, window: &mut gfn_sdl::Window) -> bool {
-    let Some(frame) = slot.wait_take(std::time::Duration::from_millis(4)) else { return false };
-    window.upload_video(&frame.as_frame()).map_err(|error| eprintln!("video: {error}")).is_ok()
+    let Some(frame) = slot.wait_take(std::time::Duration::from_millis(4)) else {
+        return false;
+    };
+    window
+        .upload_video(&frame.as_frame())
+        .map_err(|error| eprintln!("video: {error}"))
+        .is_ok()
 }
 
 /// The TV's picture is on its own hardware plane; nothing to upload.
@@ -425,14 +568,32 @@ fn upload_next_frame(_: &Frames, _: &mut gfn_sdl::Window) -> bool {
 fn backend(audio: Option<Arc<AudioOut>>) -> (SinkBackend, Option<Frames>) {
     let slot = Arc::new(gfn_sink::sim::FrameSlot::default());
     let decoder = gfn_sink::vt::decoder_factory(Arc::clone(&slot));
-    (SinkBackend::new("sim-videotoolbox", "macos", gfn_sink::vt::hardware_codecs(), decoder, audio), Some(slot))
+    (
+        SinkBackend::new(
+            "sim-videotoolbox",
+            "macos",
+            gfn_sink::vt::hardware_codecs(),
+            decoder,
+            audio,
+        ),
+        Some(slot),
+    )
 }
 
 #[cfg(all(feature = "sim", not(target_os = "macos")))]
 fn backend(audio: Option<Arc<AudioOut>>) -> (SinkBackend, Option<Frames>) {
     let slot = Arc::new(gfn_sink::sim::FrameSlot::default());
     let decoder = gfn_sink::sim::decoder_factory(Arc::clone(&slot));
-    (SinkBackend::new("sim-openh264", "desktop", vec![gfn_sink::MediaVideoCodec::H264], decoder, audio), Some(slot))
+    (
+        SinkBackend::new(
+            "sim-openh264",
+            "desktop",
+            vec![gfn_sink::MediaVideoCodec::H264],
+            decoder,
+            audio,
+        ),
+        Some(slot),
+    )
 }
 
 #[cfg(all(not(feature = "sim"), target_os = "linux", target_arch = "arm"))]
@@ -440,23 +601,56 @@ fn backend(audio: Option<Arc<AudioOut>>) -> (SinkBackend, Option<Frames>) {
     let starfish = gfn_sink::starfish::decoder_factory(app_id(), gfn_starfish::Rect::FULL_HD);
     let app = app_id();
     // NDL is an experiment; if it will not open, the stream still plays through Starfish.
-    let decoder: Arc<gfn_sink::DecoderFactory> = Arc::new(move |config: &gfn_sink::MediaStreamConfig| {
-        if gfn_sink::use_ndl() {
-            match gfn_sink::ndl::NdlDecoder::open(&app, config) {
-                Ok(decoder) => return Ok(Box::new(decoder) as Box<dyn gfn_sink::VideoDecoder>),
-                Err(error) => eprintln!("ndl: {error}; using Starfish"),
+    let decoder: Arc<gfn_sink::DecoderFactory> =
+        Arc::new(move |config: &gfn_sink::MediaStreamConfig| {
+            if gfn_sink::use_ndl() {
+                match gfn_sink::ndl::NdlDecoder::open(&app, config) {
+                    Ok(decoder) => return Ok(Box::new(decoder) as Box<dyn gfn_sink::VideoDecoder>),
+                    Err(error) => eprintln!("ndl: {error}; using Starfish"),
+                }
             }
-        }
-        starfish(config)
-    });
+            starfish(config)
+        });
     // AV1 is claimed on every TV, as the Settings screen warns: older decoders refuse it at Load.
-    let codecs = vec![gfn_sink::MediaVideoCodec::H264, gfn_sink::MediaVideoCodec::H265, gfn_sink::MediaVideoCodec::Av1];
+    let codecs = vec![
+        gfn_sink::MediaVideoCodec::H264,
+        gfn_sink::MediaVideoCodec::H265,
+        gfn_sink::MediaVideoCodec::Av1,
+    ];
     // The C9 panel is HDR10; the player takes HDR from the stream's own VUI and SEI.
-    let backend = SinkBackend::new("starfish", "webos", codecs, decoder, audio).with_hdr(vec![gfn_sink::MediaVideoCodec::H265]);
+    let backend = SinkBackend::new("starfish", "webos", codecs, decoder, audio)
+        .with_hdr(vec![gfn_sink::MediaVideoCodec::H265]);
     (backend, None)
 }
 
-#[cfg(all(not(feature = "sim"), not(all(target_os = "linux", target_arch = "arm"))))]
+#[cfg(all(
+    not(feature = "sim"),
+    not(all(target_os = "linux", target_arch = "arm"))
+))]
 fn backend(_: Option<Arc<AudioOut>>) -> (SinkBackend, Option<Frames>) {
     compile_error!("off the TV, build gfn-app with --features sim");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cleanup_removes_transients_without_touching_account_or_artwork_files() {
+        let dir = std::env::temp_dir().join(format!("gfn-cleanup-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let temporary = dir.join("passcode.tmp");
+        let account = dir.join("xbox-session.json");
+        let artwork = dir.join("cover.jpg");
+        std::fs::write(&temporary, b"temporary").unwrap();
+        std::fs::write(&account, b"account").unwrap();
+        std::fs::write(&artwork, b"artwork").unwrap();
+
+        cleanup_transient_files(&dir, true);
+
+        assert!(!temporary.exists());
+        assert!(account.exists());
+        assert!(artwork.exists());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 }

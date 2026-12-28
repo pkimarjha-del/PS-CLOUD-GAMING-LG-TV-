@@ -6,13 +6,23 @@
 pub fn install() {
     use std::io::Write;
     let mut anchor = Vec::new();
-    let _ = writeln!(anchor, "crash handler: anchor install={:#x}", install as *const () as usize);
+    let _ = writeln!(
+        anchor,
+        "crash handler: anchor install={:#x}",
+        install as *const () as usize
+    );
     let _ = std::io::stderr().write_all(&anchor);
     unsafe {
         let mut action: libc::sigaction = std::mem::zeroed();
         action.sa_sigaction = handler as *const () as usize;
         action.sa_flags = libc::SA_SIGINFO | libc::SA_RESETHAND | libc::SA_ONSTACK;
-        for signal in [libc::SIGSEGV, libc::SIGILL, libc::SIGBUS, libc::SIGFPE, libc::SIGABRT] {
+        for signal in [
+            libc::SIGSEGV,
+            libc::SIGILL,
+            libc::SIGBUS,
+            libc::SIGFPE,
+            libc::SIGABRT,
+        ] {
             libc::sigaction(signal, &action, std::ptr::null_mut());
         }
     }
@@ -25,7 +35,10 @@ pub fn install() {}
 #[cfg(all(target_os = "linux", target_arch = "arm"))]
 extern "C" fn handler(signal: libc::c_int, info: *mut libc::siginfo_t, context: *mut libc::c_void) {
     let mut buffer = [0u8; 512];
-    let mut out = Cursor { buffer: &mut buffer, len: 0 };
+    let mut out = Cursor {
+        buffer: &mut buffer,
+        len: 0,
+    };
     // `struct ucontext` on ARM Linux: flags, link, 12-byte stack_t, then `struct sigcontext`
     // (trap_no, error_code, oldmask, r0..r10, fp, ip, sp, lr, pc, cpsr, fault_address).
     let words = context as *const u32;

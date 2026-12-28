@@ -31,7 +31,9 @@ const VIEWER_THUMBS: usize = 7;
 const VIEWER_STRIP_Y: f32 = 884.0;
 /// Laid over the picture under the text, so the text reads whatever the picture is.
 const SHADE: Rgba = [14, 15, 18, 235];
-pub(super) const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+pub(super) const MONTHS: [&str; 12] = [
+    "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Focus {
@@ -66,7 +68,14 @@ enum Step {
 
 impl Detail {
     pub(super) fn new(game: usize) -> Self {
-        Self { game, focus: Focus::Play, strip_first: 0, viewer: None, art: HashSet::new(), full: HashSet::new() }
+        Self {
+            game,
+            focus: Focus::Play,
+            strip_first: 0,
+            viewer: None,
+            art: HashSet::new(),
+            full: HashSet::new(),
+        }
     }
 
     fn nav(&mut self, nav: Nav, game: &mut Game) -> Step {
@@ -94,7 +103,9 @@ impl Detail {
             (Focus::Screenshots, Nav::Left) => self.focus = Focus::Play,
             (Focus::Screenshots, Nav::Select) => self.viewer = Some(0),
             (Focus::Play | Focus::Screenshots, Nav::Up) if picker => self.focus = Focus::Store,
-            (Focus::Play | Focus::Screenshots, Nav::Down) if shots > 0 => self.focus = Focus::Strip(self.strip_first),
+            (Focus::Play | Focus::Screenshots, Nav::Down) if shots > 0 => {
+                self.focus = Focus::Strip(self.strip_first)
+            }
             (Focus::Strip(i), Nav::Left) => self.focus_strip(i.saturating_sub(1)),
             (Focus::Strip(i), Nav::Right) => self.focus_strip((i + 1).min(shots - 1)),
             (Focus::Strip(_), Nav::Up) => self.focus = Focus::Play,
@@ -137,7 +148,10 @@ fn step(index: usize, count: usize, by: isize) -> usize {
 
 fn cycle_store(game: &mut Game, by: isize) {
     let owned = game.owned_variants();
-    let current = game.launch_index().and_then(|index| owned.iter().position(|&o| o == index)).unwrap_or(0);
+    let current = game
+        .launch_index()
+        .and_then(|index| owned.iter().position(|&o| o == index))
+        .unwrap_or(0);
     if let Some(&next) = owned.get(step(current, owned.len(), by)) {
         game.select_variant(next);
     }
@@ -162,7 +176,11 @@ fn store_name(code: &str) -> String {
 fn badges(game: &Game) -> Vec<String> {
     let variant = game.launch_variant();
     let mut badges = Vec::new();
-    for (on, name) in [(variant.is_some_and(|v| v.hdr), "HDR"), (variant.is_some_and(|v| v.rtx), "RTX"), (variant.is_some_and(|v| v.reflex), "Reflex")] {
+    for (on, name) in [
+        (variant.is_some_and(|v| v.hdr), "HDR"),
+        (variant.is_some_and(|v| v.rtx), "RTX"),
+        (variant.is_some_and(|v| v.reflex), "Reflex"),
+    ] {
         if on {
             badges.push(name.to_owned());
         }
@@ -188,13 +206,23 @@ pub(super) fn date_parts(iso: &str) -> Option<(i64, u32, u32)> {
     let date = iso.get(..10)?;
     let mut parts = date.split('-');
     let year = parts.next()?.parse().ok()?;
-    let month = parts.next()?.parse().ok().filter(|m| (1..=12).contains(m))?;
-    let day = parts.next()?.parse().ok().filter(|d| (1..=31).contains(d))?;
+    let month = parts
+        .next()?
+        .parse()
+        .ok()
+        .filter(|m| (1..=12).contains(m))?;
+    let day = parts
+        .next()?
+        .parse()
+        .ok()
+        .filter(|d| (1..=31).contains(d))?;
     Some((year, month, day))
 }
 
 fn today() -> i64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |since| (since.as_secs() / 86_400) as i64)
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |since| (since.as_secs() / 86_400) as i64)
 }
 
 /// "Today", "Yesterday", "5 days ago", then the date. Dates are UTC, as NVIDIA sends them.
@@ -212,12 +240,24 @@ fn last_played_text(iso: &str, today: i64) -> Option<String> {
 }
 
 fn facts(game: &Game, today: i64) -> Vec<(&'static str, String)> {
-    let released = game.released.as_deref().and_then(date_parts).map(|(year, _, _)| year.to_string());
-    let last_played = game.last_played.as_deref().and_then(|iso| last_played_text(iso, today));
-    [("Publisher", game.publisher.clone()), ("Developer", game.developer.clone()), ("Released", released), ("Last played", last_played)]
-        .into_iter()
-        .filter_map(|(label, value)| Some((label, value?)))
-        .collect()
+    let released = game
+        .released
+        .as_deref()
+        .and_then(date_parts)
+        .map(|(year, _, _)| year.to_string());
+    let last_played = game
+        .last_played
+        .as_deref()
+        .and_then(|iso| last_played_text(iso, today));
+    [
+        ("Publisher", game.publisher.clone()),
+        ("Developer", game.developer.clone()),
+        ("Released", released),
+        ("Last played", last_played),
+    ]
+    .into_iter()
+    .filter_map(|(label, value)| Some((label, value?)))
+    .collect()
 }
 
 /// The first `max` of `lines`, the last of them cut short with "…" when more follow.
@@ -243,7 +283,10 @@ fn viewer_thumbs(current: usize, count: usize) -> Vec<(usize, Rect)> {
     (first..first + shown)
         .map(|index| {
             let x = left + (index - first) as f32 * (VIEWER_THUMB_W + THUMB_GAP);
-            (index, Rect::new(x, VIEWER_STRIP_Y, VIEWER_THUMB_W, VIEWER_THUMB_H))
+            (
+                index,
+                Rect::new(x, VIEWER_STRIP_Y, VIEWER_THUMB_W, VIEWER_THUMB_H),
+            )
         })
         .collect()
 }
@@ -265,7 +308,11 @@ impl Layout {
             targets.push((self.store, Focus::Store));
         }
         targets.extend(self.screenshots.map(|rect| (rect, Focus::Screenshots)));
-        targets.extend(self.strip.iter().map(|&(index, rect)| (rect, Focus::Strip(index))));
+        targets.extend(
+            self.strip
+                .iter()
+                .map(|&(index, rect)| (rect, Focus::Strip(index))),
+        );
         targets
     }
 }
@@ -279,7 +326,16 @@ fn chip(p: &mut Painter, window: &mut Window, rect: Rect, label: &str, focused: 
         p.round_rect(window, rect, 12.0, BACKGROUND);
     }
     let color = if focused { ON_ACCENT } else { TEXT };
-    p.text(window, label, rect.x + rect.w / 2.0, rect.y + 10.0, BADGE_SIZE, color, true, Align::Center);
+    p.text(
+        window,
+        label,
+        rect.x + rect.w / 2.0,
+        rect.y + 10.0,
+        BADGE_SIZE,
+        color,
+        true,
+        Align::Center,
+    );
 }
 
 impl App {
@@ -296,7 +352,9 @@ impl App {
 
     /// Frees the detail screen's textures; drawing it again asks for them anew.
     pub(super) fn release_detail_art(&mut self) {
-        let Some(detail) = &mut self.library.detail else { return };
+        let Some(detail) = &mut self.library.detail else {
+            return;
+        };
         let urls = std::mem::take(&mut detail.art);
         detail.full.clear();
         detail.viewer = None;
@@ -305,8 +363,15 @@ impl App {
 
     /// Frees the full-size screenshots other than `keep`.
     fn keep_full(&mut self, keep: &HashSet<String>) {
-        let Some(detail) = &mut self.library.detail else { return };
-        let dropped: Vec<String> = detail.full.iter().filter(|url| !keep.contains(*url)).cloned().collect();
+        let Some(detail) = &mut self.library.detail else {
+            return;
+        };
+        let dropped: Vec<String> = detail
+            .full
+            .iter()
+            .filter(|url| !keep.contains(*url))
+            .cloned()
+            .collect();
         for url in dropped {
             detail.full.remove(&url);
             detail.art.remove(&url);
@@ -337,7 +402,9 @@ impl App {
     }
 
     pub(super) fn detail_nav(&mut self, nav: Nav) {
-        let Some(detail) = self.library.detail.as_mut() else { return };
+        let Some(detail) = self.library.detail.as_mut() else {
+            return;
+        };
         let index = detail.game;
         match detail.nav(nav, &mut self.library.games[index]) {
             Step::Stay => {}
@@ -352,11 +419,25 @@ impl App {
         let game = &self.library.games[detail.game];
         let picker = game.owned_variants().len() > 1;
         let store = store_name(game.launch_variant().map_or("", |v| v.store.as_str()));
-        let store_label = if picker { format!("‹  {store}  ›") } else { store };
-        let store = Rect::new(MARGIN, BADGES_Y, self.painter.text_width(&store_label, BADGE_SIZE, true) + 40.0, BADGE_H);
+        let store_label = if picker {
+            format!("‹  {store}  ›")
+        } else {
+            store
+        };
+        let store = Rect::new(
+            MARGIN,
+            BADGES_Y,
+            self.painter.text_width(&store_label, BADGE_SIZE, true) + 40.0,
+            BADGE_H,
+        );
         let play = Rect::new(MARGIN, BUTTONS_Y, 240.0, BUTTON_H);
         let screenshots = (!game.screenshots.is_empty()).then(|| {
-            Rect::new(play.x + play.w + 20.0, BUTTONS_Y, self.painter.text_width("Screenshots", 28.0, true) + 64.0, BUTTON_H)
+            Rect::new(
+                play.x + play.w + 20.0,
+                BUTTONS_Y,
+                self.painter.text_width("Screenshots", 28.0, true) + 64.0,
+                BUTTON_H,
+            )
         });
         let last = (detail.strip_first + STRIP_SHOWN).min(game.screenshots.len());
         let strip = (detail.strip_first..last)
@@ -365,17 +446,32 @@ impl App {
                 (index, Rect::new(x, STRIP_Y, THUMB_W, THUMB_H))
             })
             .collect();
-        Some(Layout { store, store_label, picker, play, screenshots, strip })
+        Some(Layout {
+            store,
+            store_label,
+            picker,
+            play,
+            screenshots,
+            strip,
+        })
     }
 
     pub(super) fn detail_hover(&mut self) {
         let (x, y) = self.mouse;
-        let Some(layout) = self.detail_layout() else { return };
-        let Some(detail) = &mut self.library.detail else { return };
+        let Some(layout) = self.detail_layout() else {
+            return;
+        };
+        let Some(detail) = &mut self.library.detail else {
+            return;
+        };
         if detail.viewer.is_some() {
             return;
         }
-        if let Some((_, focus)) = layout.targets().into_iter().find(|(rect, _)| rect.contains(x, y)) {
+        if let Some((_, focus)) = layout
+            .targets()
+            .into_iter()
+            .find(|(rect, _)| rect.contains(x, y))
+        {
             if detail.focus != focus {
                 detail.focus = focus;
                 self.dirty = true;
@@ -385,18 +481,33 @@ impl App {
 
     pub(super) fn detail_click(&mut self) {
         let (x, y) = self.mouse;
-        let Some(detail) = &mut self.library.detail else { return };
+        let Some(detail) = &mut self.library.detail else {
+            return;
+        };
         if let Some(current) = detail.viewer {
             let count = self.library.games[detail.game].screenshots.len();
-            match viewer_thumbs(current, count).into_iter().find(|(_, rect)| rect.contains(x, y)) {
+            match viewer_thumbs(current, count)
+                .into_iter()
+                .find(|(_, rect)| rect.contains(x, y))
+            {
                 Some((index, _)) => detail.viewer = Some(index),
-                None => self.detail_nav(if x < CANVAS_W / 3.0 { Nav::Left } else { Nav::Right }),
+                None => self.detail_nav(if x < CANVAS_W / 3.0 {
+                    Nav::Left
+                } else {
+                    Nav::Right
+                }),
             }
             self.dirty = true;
             return;
         }
-        let Some(layout) = self.detail_layout() else { return };
-        if let Some((_, focus)) = layout.targets().into_iter().find(|(rect, _)| rect.contains(x, y)) {
+        let Some(layout) = self.detail_layout() else {
+            return;
+        };
+        if let Some((_, focus)) = layout
+            .targets()
+            .into_iter()
+            .find(|(rect, _)| rect.contains(x, y))
+        {
             if let Some(detail) = &mut self.library.detail {
                 detail.focus = focus;
             }
@@ -405,7 +516,9 @@ impl App {
     }
 
     pub(super) fn draw_detail(&mut self, window: &mut Window) {
-        let Some(detail) = &self.library.detail else { return };
+        let Some(detail) = &self.library.detail else {
+            return;
+        };
         if detail.viewer.is_some() {
             self.draw_viewer(window);
             return;
@@ -413,11 +526,26 @@ impl App {
         let (focus, hint) = (detail.focus, detail.hint());
         let game = self.library.games[detail.game].clone();
         self.keep_full(&HashSet::new());
-        let Some(layout) = self.detail_layout() else { return };
+        let Some(layout) = self.detail_layout() else {
+            return;
+        };
 
-        let hero = game.hero.as_deref().or(game.screenshots.first().map(String::as_str)).map(|url| self.full_url(url));
-        let thumbs: Vec<(Rect, String, bool)> =
-            layout.strip.iter().map(|&(index, rect)| (rect, self.thumb_url(&game.screenshots[index]), focus == Focus::Strip(index))).collect();
+        let hero = game
+            .hero
+            .as_deref()
+            .or(game.screenshots.first().map(String::as_str))
+            .map(|url| self.full_url(url));
+        let thumbs: Vec<(Rect, String, bool)> = layout
+            .strip
+            .iter()
+            .map(|&(index, rect)| {
+                (
+                    rect,
+                    self.thumb_url(&game.screenshots[index]),
+                    focus == Focus::Strip(index),
+                )
+            })
+            .collect();
         let mut on_screen = HashSet::new();
         if let Some(url) = &hero {
             self.want_detail_art(url, CANVAS_W, CANVAS_H, 0.0, false);
@@ -429,7 +557,12 @@ impl App {
         }
         self.show_art(on_screen);
 
-        let genres = game.genres.iter().map(|genre| self.library.genre_label(genre)).collect::<Vec<_>>().join("  ·  ");
+        let genres = game
+            .genres
+            .iter()
+            .map(|genre| self.library.genre_label(genre))
+            .collect::<Vec<_>>()
+            .join("  ·  ");
         let facts = facts(&game, today());
         let p = &mut self.painter;
         let art = &self.library.art;
@@ -438,24 +571,68 @@ impl App {
             _ => None,
         };
         if let Some(texture) = hero.as_deref().and_then(ready) {
-            p.image(window, texture, Rect::new(0.0, 0.0, CANVAS_W, CANVAS_H), 255);
+            p.image(
+                window,
+                texture,
+                Rect::new(0.0, 0.0, CANVAS_W, CANVAS_H),
+                255,
+            );
         }
         p.fill(window, Rect::new(0.0, 0.0, 720.0, CANVAS_H), SHADE);
-        p.fade(window, Rect::new(720.0, 0.0, 900.0, CANVAS_H), SHADE, Fade::Right);
-        p.fade(window, Rect::new(0.0, 640.0, CANVAS_W, CANVAS_H - 640.0), SHADE, Fade::Up);
+        p.fade(
+            window,
+            Rect::new(720.0, 0.0, 900.0, CANVAS_H),
+            SHADE,
+            Fade::Right,
+        );
+        p.fade(
+            window,
+            Rect::new(0.0, 640.0, CANVAS_W, CANVAS_H - 640.0),
+            SHADE,
+            Fade::Up,
+        );
 
         let title = p.fit(&game.title, 64.0, true, CANVAS_W - 2.0 * MARGIN);
-        p.text(window, &title, MARGIN, TITLE_Y, 64.0, TEXT, true, Align::Left);
+        p.text(
+            window,
+            &title,
+            MARGIN,
+            TITLE_Y,
+            64.0,
+            TEXT,
+            true,
+            Align::Left,
+        );
 
-        chip(p, window, layout.store, &layout.store_label, focus == Focus::Store);
+        chip(
+            p,
+            window,
+            layout.store,
+            &layout.store_label,
+            focus == Focus::Store,
+        );
         let mut x = layout.store.x + layout.store.w + 16.0;
         for badge in badges(&game) {
-            let rect = Rect::new(x, BADGES_Y, p.text_width(&badge, BADGE_SIZE, true) + 32.0, BADGE_H);
+            let rect = Rect::new(
+                x,
+                BADGES_Y,
+                p.text_width(&badge, BADGE_SIZE, true) + 32.0,
+                BADGE_H,
+            );
             chip(p, window, rect, &badge, false);
             x += rect.w + 12.0;
         }
         let genres = p.fit(&genres, 26.0, false, CANVAS_W - MARGIN - x - 8.0);
-        p.text(window, &genres, x + 8.0, BADGES_Y + 8.0, 26.0, DIM, false, Align::Left);
+        p.text(
+            window,
+            &genres,
+            x + 8.0,
+            BADGES_Y + 8.0,
+            26.0,
+            DIM,
+            false,
+            Align::Left,
+        );
 
         button(p, window, layout.play, "Play", focus == Focus::Play);
         if let Some(rect) = layout.screenshots {
@@ -463,16 +640,30 @@ impl App {
         }
 
         if let Some(description) = &game.description {
-            let lines = cut_lines(p.wrap(description, DESCRIPTION_SIZE, TEXT_W), DESCRIPTION_LINES, |line| {
-                p.fit(line, DESCRIPTION_SIZE, false, TEXT_W)
-            });
+            let lines = cut_lines(
+                p.wrap(description, DESCRIPTION_SIZE, TEXT_W),
+                DESCRIPTION_LINES,
+                |line| p.fit(line, DESCRIPTION_SIZE, false, TEXT_W),
+            );
             for (i, line) in lines.iter().enumerate() {
                 let y = DESCRIPTION_Y + i as f32 * DESCRIPTION_SIZE * 1.4;
-                p.text(window, line, MARGIN, y, DESCRIPTION_SIZE, [214, 216, 221, 255], false, Align::Left);
+                p.text(
+                    window,
+                    line,
+                    MARGIN,
+                    y,
+                    DESCRIPTION_SIZE,
+                    [214, 216, 221, 255],
+                    false,
+                    Align::Left,
+                );
             }
         }
         for (i, (label, value)) in facts.iter().enumerate() {
-            let (x, y) = (MARGIN + (i % 2) as f32 * FACT_W, FACTS_Y + (i / 2) as f32 * FACT_H);
+            let (x, y) = (
+                MARGIN + (i % 2) as f32 * FACT_W,
+                FACTS_Y + (i / 2) as f32 * FACT_H,
+            );
             p.text(window, label, x, y, 24.0, DIM, false, Align::Left);
             let value = p.fit(value, 28.0, false, FACT_W - 32.0);
             p.text(window, &value, x, y + 32.0, 28.0, TEXT, false, Align::Left);
@@ -480,8 +671,21 @@ impl App {
 
         if let (Some((first, _)), Some((last, _))) = (layout.strip.first(), layout.strip.last()) {
             let count = game.screenshots.len();
-            let label = if count > STRIP_SHOWN { format!("Screenshots  ·  {}–{} of {count}", first + 1, last + 1) } else { "Screenshots".into() };
-            p.text(window, &label, MARGIN, STRIP_Y - 44.0, 24.0, DIM, false, Align::Left);
+            let label = if count > STRIP_SHOWN {
+                format!("Screenshots  ·  {}–{} of {count}", first + 1, last + 1)
+            } else {
+                "Screenshots".into()
+            };
+            p.text(
+                window,
+                &label,
+                MARGIN,
+                STRIP_Y - 44.0,
+                24.0,
+                DIM,
+                false,
+                Align::Left,
+            );
         }
         for (rect, url, focused) in &thumbs {
             if *focused {
@@ -496,7 +700,9 @@ impl App {
     }
 
     fn draw_viewer(&mut self, window: &mut Window) {
-        let Some(detail) = &self.library.detail else { return };
+        let Some(detail) = &self.library.detail else {
+            return;
+        };
         let Some(current) = detail.viewer else { return };
         let hint = detail.hint();
         let game = &self.library.games[detail.game];
@@ -517,12 +723,19 @@ impl App {
         for url in &full {
             self.want_detail_art(url, CANVAS_W, CANVAS_H, 0.0, true);
         }
-        let thumbs: Vec<(Rect, String, bool)> =
-            viewer_thumbs(current, count).into_iter().map(|(index, rect)| (rect, self.thumb_url(&shots[index]), index == current)).collect();
+        let thumbs: Vec<(Rect, String, bool)> = viewer_thumbs(current, count)
+            .into_iter()
+            .map(|(index, rect)| (rect, self.thumb_url(&shots[index]), index == current))
+            .collect();
         for (_, url, _) in &thumbs {
             self.want_detail_art(url, THUMB_W, THUMB_H, THUMB_RADIUS, false);
         }
-        self.show_art(full.iter().chain(thumbs.iter().map(|(_, url, _)| url)).cloned().collect());
+        self.show_art(
+            full.iter()
+                .chain(thumbs.iter().map(|(_, url, _)| url))
+                .cloned()
+                .collect(),
+        );
 
         let p = &mut self.painter;
         let art = &self.library.art;
@@ -531,14 +744,47 @@ impl App {
             _ => None,
         };
         match ready(&full[0]) {
-            Some(texture) => p.image(window, texture, Rect::new(0.0, 0.0, CANVAS_W, CANVAS_H), 255),
-            None => p.text(window, "Loading…", CANVAS_W / 2.0, 500.0, 34.0, DIM, false, Align::Center),
+            Some(texture) => p.image(
+                window,
+                texture,
+                Rect::new(0.0, 0.0, CANVAS_W, CANVAS_H),
+                255,
+            ),
+            None => p.text(
+                window,
+                "Loading…",
+                CANVAS_W / 2.0,
+                500.0,
+                34.0,
+                DIM,
+                false,
+                Align::Center,
+            ),
         }
-        p.fade(window, Rect::new(0.0, 0.0, CANVAS_W, 200.0), [0, 0, 0, 200], Fade::Down);
-        p.fade(window, Rect::new(0.0, 760.0, CANVAS_W, CANVAS_H - 760.0), [0, 0, 0, 220], Fade::Up);
+        p.fade(
+            window,
+            Rect::new(0.0, 0.0, CANVAS_W, 200.0),
+            [0, 0, 0, 200],
+            Fade::Down,
+        );
+        p.fade(
+            window,
+            Rect::new(0.0, 760.0, CANVAS_W, CANVAS_H - 760.0),
+            [0, 0, 0, 220],
+            Fade::Up,
+        );
         let title = p.fit(&title, 40.0, true, CANVAS_W - 2.0 * MARGIN - 200.0);
         p.text(window, &title, MARGIN, 52.0, 40.0, TEXT, true, Align::Left);
-        p.text(window, &format!("{} / {count}", current + 1), CANVAS_W - MARGIN, 58.0, 32.0, TEXT, false, Align::Right);
+        p.text(
+            window,
+            &format!("{} / {count}", current + 1),
+            CANVAS_W - MARGIN,
+            58.0,
+            32.0,
+            TEXT,
+            false,
+            Align::Right,
+        );
         for (rect, url, focused) in &thumbs {
             if *focused {
                 p.halo(window, *rect, 8.0, 4.0, ACCENT);
@@ -555,10 +801,15 @@ impl App {
     /// into `.claude/design/images` (not committed); without it the screen shows no pictures.
     pub(super) fn preview_detail(&mut self, viewer: bool) {
         self.preview_library(false);
-        let images = concat!(env!("CARGO_MANIFEST_DIR"), "/../../.claude/design/images/cyberpunk-2077");
+        let images = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../.claude/design/images/cyberpunk-2077"
+        );
         let game = &mut self.library.games[0];
         game.hero = Some(format!("{images}/marquee_hero_image.jpg"));
-        game.screenshots = (1..=12).map(|i| format!("{images}/screenshots_{i:02}.jpg")).collect();
+        game.screenshots = (1..=12)
+            .map(|i| format!("{images}/screenshots_{i:02}.jpg"))
+            .collect();
         game.description = Some(
             "Cyberpunk 2077 is an open-world, action-adventure RPG set in the dark future of Night City — a dangerous \
              megalopolis obsessed with power, glamor, and ceaseless body modification."
@@ -578,7 +829,11 @@ impl App {
             rtx: true,
             reflex: true,
         };
-        game.variants = vec![variant("1", "STEAM", true, true), variant("2", "GOG", false, true), variant("3", "EPIC", false, false)];
+        game.variants = vec![
+            variant("1", "STEAM", true, true),
+            variant("2", "GOG", false, true),
+            variant("3", "EPIC", false, false),
+        ];
         let mut detail = Detail::new(0);
         if viewer {
             detail.viewer = Some(3);
@@ -596,9 +851,25 @@ mod tests {
             title: "T".into(),
             screenshots: (0..shots).map(|i| format!("shot {i}")).collect(),
             variants: vec![
-                account::Variant { id: "1".into(), store: "STEAM".into(), selected: true, in_library: true, ..Default::default() },
-                account::Variant { id: "2".into(), store: "EPIC".into(), in_library: false, ..Default::default() },
-                account::Variant { id: "3".into(), store: "GOG".into(), in_library: true, ..Default::default() },
+                account::Variant {
+                    id: "1".into(),
+                    store: "STEAM".into(),
+                    selected: true,
+                    in_library: true,
+                    ..Default::default()
+                },
+                account::Variant {
+                    id: "2".into(),
+                    store: "EPIC".into(),
+                    in_library: false,
+                    ..Default::default()
+                },
+                account::Variant {
+                    id: "3".into(),
+                    store: "GOG".into(),
+                    in_library: true,
+                    ..Default::default()
+                },
             ],
             ..Default::default()
         }
@@ -607,11 +878,26 @@ mod tests {
     #[test]
     fn last_played_reads_as_days_then_a_date() {
         let today = date_days("2026-10-17").unwrap();
-        assert_eq!(last_played_text("2026-10-17T08:00:00Z", today).as_deref(), Some("Today"));
-        assert_eq!(last_played_text("2026-10-18T00:30:00Z", today).as_deref(), Some("Today"));
-        assert_eq!(last_played_text("2026-10-16T23:59:00Z", today).as_deref(), Some("Yesterday"));
-        assert_eq!(last_played_text("2026-10-10", today).as_deref(), Some("7 days ago"));
-        assert_eq!(last_played_text("2026-02-28T10:00:00Z", today).as_deref(), Some("28 Feb 2026"));
+        assert_eq!(
+            last_played_text("2026-10-17T08:00:00Z", today).as_deref(),
+            Some("Today")
+        );
+        assert_eq!(
+            last_played_text("2026-10-18T00:30:00Z", today).as_deref(),
+            Some("Today")
+        );
+        assert_eq!(
+            last_played_text("2026-10-16T23:59:00Z", today).as_deref(),
+            Some("Yesterday")
+        );
+        assert_eq!(
+            last_played_text("2026-10-10", today).as_deref(),
+            Some("7 days ago")
+        );
+        assert_eq!(
+            last_played_text("2026-02-28T10:00:00Z", today).as_deref(),
+            Some("28 Feb 2026")
+        );
         assert_eq!(last_played_text("soon", today), None);
         assert_eq!(date_days("1970-01-01"), Some(0));
         assert_eq!(date_days("2000-03-01"), Some(11_017));
@@ -632,8 +918,18 @@ mod tests {
 
     #[test]
     fn facts_skip_what_is_unknown() {
-        let game = Game { publisher: Some("Valve".into()), released: Some("2011-04-18T00:00:00Z".into()), ..Default::default() };
-        assert_eq!(facts(&game, 0), [("Publisher", "Valve".to_owned()), ("Released", "2011".to_owned())]);
+        let game = Game {
+            publisher: Some("Valve".into()),
+            released: Some("2011-04-18T00:00:00Z".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            facts(&game, 0),
+            [
+                ("Publisher", "Valve".to_owned()),
+                ("Released", "2011".to_owned())
+            ]
+        );
     }
 
     #[test]
@@ -642,7 +938,10 @@ mod tests {
         assert_eq!(cut_lines(lines(3), 4, |s| s.to_owned()), lines(3));
         let cut = cut_lines(lines(6), 4, |s| format!("{}…", &s[..8]));
         assert_eq!(cut, ["line 0", "line 1", "line 2", "line 3 l…"]);
-        assert_eq!(cut_lines(lines(5), 4, |s| s.to_owned())[3], "line 3 line 4…");
+        assert_eq!(
+            cut_lines(lines(5), 4, |s| s.to_owned())[3],
+            "line 3 line 4…"
+        );
     }
 
     #[test]
@@ -659,7 +958,10 @@ mod tests {
         assert_eq!(detail.viewer, Some(1));
         detail.viewer = Some(6);
         assert_eq!(detail.nav(Nav::Back, &mut game), Step::Stay);
-        assert_eq!((detail.viewer, detail.focus, detail.strip_first), (None, Focus::Strip(6), 2));
+        assert_eq!(
+            (detail.viewer, detail.focus, detail.strip_first),
+            (None, Focus::Strip(6), 2)
+        );
         assert_eq!(detail.nav(Nav::Back, &mut game), Step::Close);
     }
 
@@ -683,7 +985,12 @@ mod tests {
 
     #[test]
     fn viewer_thumbnails_stay_centred_and_on_screen() {
-        let indices = |current, count| viewer_thumbs(current, count).into_iter().map(|(i, _)| i).collect::<Vec<_>>();
+        let indices = |current, count| {
+            viewer_thumbs(current, count)
+                .into_iter()
+                .map(|(i, _)| i)
+                .collect::<Vec<_>>()
+        };
         assert_eq!(indices(0, 12), [0, 1, 2, 3, 4, 5, 6]);
         assert_eq!(indices(6, 12), [3, 4, 5, 6, 7, 8, 9]);
         assert_eq!(indices(11, 12), [5, 6, 7, 8, 9, 10, 11]);

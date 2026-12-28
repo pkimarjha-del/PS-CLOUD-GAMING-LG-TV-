@@ -61,8 +61,14 @@ impl LoadPayload {
     }
 
     pub fn to_json(&self, app_id: &str, window_id: Option<&str>) -> String {
-        let corrupted = if self.corrupted_frame_info { r#""streamQualityInfoCorruptedFrame":true,"# } else { "" };
-        let window = window_id.map_or(String::new(), |id| format!(r#","windowId":"{}""#, escape(id)));
+        let corrupted = if self.corrupted_frame_info {
+            r#""streamQualityInfoCorruptedFrame":true,"#
+        } else {
+            ""
+        };
+        let window = window_id.map_or(String::new(), |id| {
+            format!(r#","windowId":"{}""#, escape(id))
+        });
         format!(
             concat!(
                 r#"{{"args":[{{"mediaTransportType":"BUFFERSTREAM","option":{{"appId":"{app}"{window},"#,
@@ -97,7 +103,9 @@ impl LoadPayload {
 }
 
 fn escape(value: &str) -> String {
-    serde_json::to_string(value).map(|s| s[1..s.len() - 1].to_owned()).unwrap_or_default()
+    serde_json::to_string(value)
+        .map(|s| s[1..s.len() - 1].to_owned())
+        .unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -118,11 +126,17 @@ mod tests {
 
     #[test]
     fn window_id_follows_app_id_and_output_is_valid_json() {
-        let json = LoadPayload::live(VideoCodec::H265, 3840, 2160, 60).to_json("com.x", Some("_Window_Id_1"));
-        assert!(json.contains(r#""appId":"com.x","windowId":"_Window_Id_1","externalStreamingInfo""#));
+        let json = LoadPayload::live(VideoCodec::H265, 3840, 2160, 60)
+            .to_json("com.x", Some("_Window_Id_1"));
+        assert!(
+            json.contains(r#""appId":"com.x","windowId":"_Window_Id_1","externalStreamingInfo""#)
+        );
         let parsed: serde_json::Value = serde_json::from_str(&json).unwrap();
         let option = &parsed["args"][0]["option"];
-        assert_eq!(option["externalStreamingInfo"]["contents"]["codec"]["video"], "H265");
+        assert_eq!(
+            option["externalStreamingInfo"]["contents"]["codec"]["video"],
+            "H265"
+        );
         assert_eq!(option["adaptiveStreaming"]["maxFrameRate"], 60);
     }
 }

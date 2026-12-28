@@ -38,7 +38,10 @@ impl Bus {
             return Err("too many bus users".into());
         }
         sinks.push(replies);
-        Ok(Self { sink: (sinks.len() - 1) as u64, next: AtomicU32::new(1) })
+        Ok(Self {
+            sink: (sinks.len() - 1) as u64,
+            next: AtomicU32::new(1),
+        })
     }
 
     /// `uri` is `luna://service/method`; add `"subscribe": true` to `payload` for a subscription.
@@ -69,7 +72,11 @@ mod sys {
     use std::ffi::{CStr, CString, c_char};
 
     unsafe extern "C" {
-        fn gfn_luna_open(callback: extern "C" fn(u64, *const c_char), err: *mut c_char, err_len: usize) -> i32;
+        fn gfn_luna_open(
+            callback: extern "C" fn(u64, *const c_char),
+            err: *mut c_char,
+            err_len: usize,
+        ) -> i32;
         fn gfn_luna_call(id: u64, uri: *const c_char, payload: *const c_char);
         fn gfn_luna_cancel(id: u64);
     }
@@ -84,12 +91,17 @@ mod sys {
         if unsafe { gfn_luna_open(on_reply, err.as_mut_ptr(), err.len()) } == 0 {
             return Ok(());
         }
-        Err(unsafe { CStr::from_ptr(err.as_ptr()) }.to_string_lossy().into_owned())
+        Err(unsafe { CStr::from_ptr(err.as_ptr()) }
+            .to_string_lossy()
+            .into_owned())
     }
 
     pub fn call(id: u64, uri: &str, payload: &str) {
         let (Ok(uri), Ok(payload)) = (CString::new(uri), CString::new(payload)) else {
-            super::deliver(id, r#"{"returnValue":false,"errorText":"NUL byte in the request"}"#);
+            super::deliver(
+                id,
+                r#"{"returnValue":false,"errorText":"NUL byte in the request"}"#,
+            );
             return;
         };
         unsafe { gfn_luna_call(id, uri.as_ptr(), payload.as_ptr()) };
